@@ -273,7 +273,12 @@ export async function handleDashboardApi(request, env, url) {
           limit: 1000,
           searchColumns: table === "tasks" ? ["title", "description"] : ["title", "content"]
         });
-        tables[table] = { ok: true, count: rows.length, note: rows.length === 1000 ? "Count is capped at 1000." : null };
+        tables[table] = {
+          ok: true,
+          count: rows.length,
+          ...(table === "tasks" ? { milestone_count: rows.reduce((total, row) => total + normalizeStoredMilestones(row.milestones).length, 0) } : {}),
+          note: rows.length === 1000 ? "Count is capped at 1000." : null
+        };
       } catch (error) {
         tables[table] = {
           ok: false,
