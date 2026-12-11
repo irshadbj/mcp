@@ -88,7 +88,7 @@ export async function handleDashboardRequest(request, env, url) {
   }
 
   if (isAdmin && request.method === "GET") {
-    return new Response(dashboardHtml(), {
+    return new Response(dashboardHtml(env.DASHBOARD_USER), {
       headers: { ...htmlHeaders(), "X-Content-Type-Options": "nosniff" }
     });
   }
