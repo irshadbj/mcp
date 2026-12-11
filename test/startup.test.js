@@ -562,3 +562,60 @@ test("dashboard login still rejects a genuinely cross-origin form submission", a
     else process.env.DASHBOARD_PASSWORD = previous;
   }
 });
+
+
+test("dashboard login reports each missing credential environment variable", async () => {
+  const previous = {
+    user: process.env.DASHBOARD_USER,
+    password: process.env.DASHBOARD_PASSWORD
+  };
+  try {
+    delete process.env.DASHBOARD_USER;
+    delete process.env.DASHBOARD_PASSWORD;
+    const response = await app.request("/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "username=admin&password=test"
+    });
+    assert.equal(response.status, 503);
+    assert.match(await response.text(), /DASHBOARD_USER and DASHBOARD_PASSWORD/);
+  } finally {
+    if (previous.user === undefined) delete process.env.DASHBOARD_USER;
+    else process.env.DASHBOARD_USER = previous.user;
+    if (previous.password === undefined) delete process.env.DASHBOARD_PASSWORD;
+    else process.env.DASHBOARD_PASSWORD = previous.password;
+  }
+});
+
+test("dashboard login returns safe origin diagnostics when origin validation fails", async () => {
+  const previous = {
+    user: process.env.DASHBOARD_USER,
+    password: process.env.DASHBOARD_PASSWORD
+  };
+  process.env.DASHBOARD_USER = "admin";
+  process.env.DASHBOARD_PASSWORD = "origin-debug-test-password";
+  try {
+    const response = await app.request("/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": "https://unexpected.example",
+        "Host": "localhost:3000",
+        "X-Forwarded-Host": "irshadmcp.vercel.app",
+        "X-Forwarded-Proto": "https"
+      },
+      body: "username=admin&password=origin-debug-test-password"
+    });
+    const html = await response.text();
+    assert.equal(response.status, 403);
+    assert.match(html, /Technical diagnostics/);
+    assert.match(html, /https:\/\/unexpected\.example/);
+    assert.match(html, /X-Forwarded-Host: irshadmcp\.vercel\.app/);
+    assert.match(html, /Accepted origins:/);
+  } finally {
+    if (previous.user === undefined) delete process.env.DASHBOARD_USER;
+    else process.env.DASHBOARD_USER = previous.user;
+    if (previous.password === undefined) delete process.env.DASHBOARD_PASSWORD;
+    else process.env.DASHBOARD_PASSWORD = previous.password;
+  }
+});
