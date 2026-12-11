@@ -29,7 +29,7 @@ test("MCP advertises and persists memories and tasks", async () => {
     calls.push({ url: String(input), init });
     const url = new URL(String(input));
     const table = url.pathname.split("/").pop();
-    const primaryKey = table === "tasks" ? "task_id" : "id";
+    const primaryKey = table === "tasks" ? "task_id" : table === "task_milestones" ? "milestone_id" : "id";
     const recordKey = `${table}:${url.searchParams.get(primaryKey)?.slice(3) || ""}`;
     if (init.method === "POST") {
       const row = JSON.parse(init.body);
@@ -74,7 +74,8 @@ test("MCP advertises and persists memories and tasks", async () => {
       "create_skill", "list_skills", "get_skill", "update_skill", "delete_skill",
       "publish_page", "list_pages", "get_page", "delete_page",
       "create_memory", "list_memories", "get_memory", "update_memory", "delete_memory",
-      "create_task", "list_tasks", "get_task", "update_task", "delete_task"
+      "create_task", "list_tasks", "get_task", "update_task", "delete_task",
+      "create_milestone", "list_milestones", "update_milestone", "delete_milestone"
     ]) {
       assert.ok(names.includes(name), `missing MCP tool ${name}`);
     }
@@ -158,7 +159,32 @@ test("MCP advertises and persists memories and tasks", async () => {
     const listUrl = new URL(calls.at(-1).url);
     assert.equal(listUrl.searchParams.get("user_id"), "eq.test-user");
     assert.equal(listUrl.searchParams.get("is_completed"), "eq.false");
-    await rpc(10, "tools/call", {
+    const createdMilestone = await rpc(11, "tools/call", {
+      name: "create_milestone",
+      arguments: { task_id: taskId, title: "Draft outline", due_date: "2026-11-12" }
+    });
+    assert.equal(createdMilestone.result.isError, undefined);
+    const milestoneRow = JSON.parse(calls.at(-1).init.body);
+    assert.equal(milestoneRow.user_id, "test-user");
+    assert.equal(milestoneRow.task_id, taskId);
+    const milestoneId = milestoneRow.milestone_id;
+    await rpc(12, "tools/call", {
+      name: "update_milestone",
+      arguments: { id: milestoneId, is_completed: true }
+    });
+    assert.equal(JSON.parse(calls.at(-1).init.body).is_completed, true);
+    const milestoneList = await rpc(13, "tools/call", {
+      name: "list_milestones",
+      arguments: { task_id: taskId }
+    });
+    assert.match(milestoneList.result.content[0].text, /Draft outline/);
+    await rpc(14, "tools/call", {
+      name: "delete_milestone",
+      arguments: { id: milestoneId }
+    });
+    assert.equal(calls.at(-1).init.method, "DELETE");
+
+    await rpc(15, "tools/call", {
       name: "delete_task",
       arguments: { id: taskId }
     });
@@ -211,7 +237,7 @@ test("dashboard exposes memory and task management with user-scoped API access",
     const url = new URL(String(input));
     calls.push(url);
     const table = url.pathname.split("/").pop();
-    const key = table === "tasks" ? "task_id" : "id";
+    const key = table === "tasks" ? "task_id" : table === "task_milestones" ? "milestone_id" : "id";
     const id = url.searchParams.get(key)?.slice(3);
     if (init.method === "POST") {
       const row = JSON.parse(init.body);
