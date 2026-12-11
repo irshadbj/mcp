@@ -48,8 +48,13 @@ test("MCP advertises and persists memories and tasks", async () => {
       records.delete(recordKey);
       return Response.json(row ? [row] : []);
     }
-    const row = records.get(recordKey);
-    return Response.json(row ? [row] : []);
+    if (url.searchParams.has(primaryKey)) {
+      const row = records.get(recordKey);
+      return Response.json(row ? [row] : []);
+    }
+    return Response.json([...records.entries()]
+      .filter(([key]) => key.startsWith(`${table}:`))
+      .map(([, row]) => row));
   };
 
   const rpc = async (id, name, args) => {
