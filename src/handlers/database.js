@@ -270,13 +270,3 @@ export async function deleteOwnedRecord(env, table, idColumn, id) {
   return Array.isArray(rows) && rows.length > 0;
 }
 
-
-// Milestones are always scoped to both the configured user and their parent task.
-export async function listTaskMilestones(env, taskId) {
-  const rows = await listOwnedRecords(env, "task_milestones", {
-    taskId,
-    limit: 1000,
-    searchColumns: ["title", "description"]
-  });
-  return rows.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
-}
