@@ -296,23 +296,24 @@ test("dashboard exposes memory and task management with user-scoped API access",
     assert.equal(memoryDeleteResponse.status, 200);
 
     const createdTaskResponse = await call("/api/tasks", "POST", {
-      title: "Dashboard task",
-      due_date: "2026-11-12"
+      title: "Host a website",
+      due_date: "2026-11-12",
+      milestones: [
+        { title: "Purchase domain" },
+        { title: "Purchase hosting" },
+        { title: "Deploy website" }
+      ]
     });
     assert.equal(createdTaskResponse.status, 201);
     const task = await createdTaskResponse.json();
     assert.equal(task.user_id, "dashboard-user");
+    assert.deepEqual(task.milestones.map(item => item.title), ["Purchase domain", "Purchase hosting", "Deploy website"]);
     const updatedTaskResponse = await call(`/api/tasks/${task.task_id}`, "PUT", {
       is_completed: true
     });
     assert.equal(updatedTaskResponse.status, 200);
     assert.equal((await updatedTaskResponse.json()).is_completed, true);
-    const createdMilestoneResponse = await call(`/api/tasks/${task.task_id}/milestones`, "POST", {
-      title: "Prepare first draft",
-      due_date: "2026-11-15"
-    });
-    assert.equal(createdMilestoneResponse.status, 201);
-    const milestone = await createdMilestoneResponse.json();
+    const milestone = task.milestones[0];
     assert.equal(milestone.user_id, "dashboard-user");
     assert.equal(milestone.task_id, task.task_id);
     const listedTasks = await (await call("/api/tasks?completed=true")).json();
