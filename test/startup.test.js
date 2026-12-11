@@ -79,8 +79,7 @@ test("MCP advertises and persists memories and tasks", async () => {
       "create_skill", "list_skills", "get_skill", "update_skill", "delete_skill",
       "publish_page", "list_pages", "get_page", "delete_page",
       "create_memory", "list_memories", "get_memory", "update_memory", "delete_memory",
-      "create_task", "list_tasks", "get_task", "update_task", "delete_task",
-      "create_milestone", "list_milestones", "update_milestone", "delete_milestone"
+      "create_task", "list_tasks", "get_task", "update_task", "delete_task"
     ]) {
       assert.ok(names.includes(name), `missing MCP tool ${name}`);
     }
@@ -135,61 +134,52 @@ test("MCP advertises and persists memories and tasks", async () => {
     });
     assert.equal(calls.at(-1).init.method, "DELETE");
 
-    await rpc(6, "tools/call", {
+    const createdTask = await rpc(6, "tools/call", {
       name: "create_task",
-      arguments: { title: "Ship feature", due_date: "2026-11-10" }
+      arguments: {
+        title: "Host a website",
+        due_date: "2026-11-10",
+        milestones: [
+          { title: "Purchase domain" },
+          { title: "Purchase hosting" },
+          { title: "Deploy website" }
+        ]
+      }
     });
-    const taskCall = calls.at(-1);
-    assert.match(taskCall.url, /\/rest\/v1\/tasks$/);
+    assert.equal(createdTask.result.isError, undefined);
+    const taskCall = calls.find(call => call.url.endsWith("/rest/v1/tasks"));
     const taskRow = JSON.parse(taskCall.init.body);
     assert.equal(taskRow.user_id, "test-user");
     assert.equal(taskRow.due_date, "2026-11-10");
     assert.equal(taskRow.is_completed, false);
     const taskId = taskRow.task_id;
+    const milestoneRows = [...records.entries()]
+      .filter(([key]) => key.startsWith("task_milestones:"))
+      .map(([, row]) => row);
+    assert.deepEqual(milestoneRows.map(row => row.title), ["Purchase domain", "Purchase hosting", "Deploy website"]);
+    assert.ok(milestoneRows.every(row => row.task_id === taskId && row.user_id === "test-user"));
+    const milestoneId = milestoneRows[0].milestone_id;
     await rpc(7, "tools/call", {
       name: "update_task",
-      arguments: { id: taskId, is_completed: true }
+      arguments: { id: taskId, is_completed: true, milestones: [{ id: milestoneId, is_completed: true }] }
     });
+    assert.equal(JSON.parse(calls.at(-2).init.body).is_completed, true);
     assert.equal(JSON.parse(calls.at(-1).init.body).is_completed, true);
     const fetchedTask = await rpc(8, "tools/call", {
       name: "get_task",
       arguments: { id: taskId }
     });
     assert.match(fetchedTask.result.content[0].text, /"is_completed": true/);
-
+    assert.match(fetchedTask.result.content[0].text, /Purchase domain/);
     await rpc(9, "tools/call", {
       name: "list_tasks",
-      arguments: { completed: false }
+      arguments: { completed: true }
     });
-    const listUrl = new URL(calls.at(-1).url);
+    const listCall = calls.find(call => call.url.includes("/rest/v1/tasks?") && call.url.includes("is_completed=eq.true"));
+    const listUrl = new URL(listCall.url);
     assert.equal(listUrl.searchParams.get("user_id"), "eq.test-user");
-    assert.equal(listUrl.searchParams.get("is_completed"), "eq.false");
-    const createdMilestone = await rpc(11, "tools/call", {
-      name: "create_milestone",
-      arguments: { task_id: taskId, title: "Draft outline", due_date: "2026-11-12" }
-    });
-    assert.equal(createdMilestone.result.isError, undefined);
-    const milestoneRow = JSON.parse(calls.at(-1).init.body);
-    assert.equal(milestoneRow.user_id, "test-user");
-    assert.equal(milestoneRow.task_id, taskId);
-    const milestoneId = milestoneRow.milestone_id;
-    await rpc(12, "tools/call", {
-      name: "update_milestone",
-      arguments: { id: milestoneId, is_completed: true }
-    });
-    assert.equal(JSON.parse(calls.at(-1).init.body).is_completed, true);
-    const milestoneList = await rpc(13, "tools/call", {
-      name: "list_milestones",
-      arguments: { task_id: taskId }
-    });
-    assert.match(milestoneList.result.content[0].text, /Draft outline/);
-    await rpc(14, "tools/call", {
-      name: "delete_milestone",
-      arguments: { id: milestoneId }
-    });
-    assert.equal(calls.at(-1).init.method, "DELETE");
-
-    await rpc(15, "tools/call", {
+    assert.equal(listUrl.searchParams.get("is_completed"), "eq.true");
+    await rpc(10, "tools/call", {
       name: "delete_task",
       arguments: { id: taskId }
     });
