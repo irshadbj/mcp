@@ -51,12 +51,6 @@ export async function handleDashboardRequest(request, env, url) {
     if (missingConfig.length) {
       return new Response(loginHtml("Dashboard configuration error: missing " + missingConfig.join(" and ") + "."), { status: 503, headers: htmlHeaders() });
     }
-    const originCheck = inspectSameOriginRequest(request, url);
-    if (!originCheck.ok) {
-      const diagnostic = formatOriginDiagnostics(originCheck);
-      console.warn("[IrshadMCP dashboard login] Origin validation failed", JSON.stringify(originCheck));
-      return new Response(loginHtml("Sign-in request rejected. The request origin did not match the application origin.", diagnostic), { status: 403, headers: htmlHeaders() });
-    }
     let form;
     try { form = await request.formData(); } catch { form = new FormData(); }
     const user = String(form.get("username") || "");
@@ -109,67 +103,6 @@ export async function handleDashboardRequest(request, env, url) {
 }
 
 
-/**
- * Validate browser form submissions against the public request origin.
- * Vercel may terminate TLS and forward the request to the app over HTTP,
- * so the internal request URL alone is not always the browser-visible origin.
- */
-function inspectSameOriginRequest(request, url) {
-  const originHeader = request.headers.get("Origin");
-  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || "";
-  const host = request.headers.get("host") || "";
-  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "";
-  const proto = forwardedProto || url.protocol.replace(/:$/, "");
-  const candidates = new Set([url.origin]);
-  if (host && (url.protocol === "http:" || url.protocol === "https:")) {
-    try { candidates.add(new URL(url.protocol + "//" + host).origin); } catch {}
-  }
-  if (forwardedHost && (proto === "http" || proto === "https")) {
-    try { candidates.add(new URL(proto + "://" + forwardedHost).origin); } catch {}
-  }
-  let submittedOrigin = "";
-  let parseError = "";
-  if (originHeader) {
-    try {
-      const parsed = new URL(originHeader);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("Origin must use HTTP or HTTPS");
-      submittedOrigin = parsed.origin;
-    } catch (error) {
-      parseError = error instanceof Error ? error.message : "Invalid Origin header";
-    }
-  }
-  const ok = !originHeader || (!parseError && candidates.has(submittedOrigin));
-  return {
-    ok,
-    reason: !originHeader ? "Origin header absent; same-origin check skipped." :
-      parseError ? "Origin header could not be parsed." :
-      ok ? "Origin matched an accepted request origin." : "Origin did not match any accepted request origin.",
-    origin: originHeader || "(missing)",
-    parsedOrigin: submittedOrigin || "(unavailable)",
-    requestUrlOrigin: url.origin,
-    host: host || "(missing)",
-    forwardedHost: forwardedHost || "(missing)",
-    forwardedProto: forwardedProto || "(missing)",
-    effectiveProto: proto,
-    acceptedOrigins: [...candidates],
-    parseError: parseError || "(none)"
-  };
-}
-function formatOriginDiagnostics(details) {
-  return [
-    "Origin validation diagnostics",
-    "Reason: " + details.reason,
-    "Browser Origin: " + details.origin,
-    "Parsed Origin: " + details.parsedOrigin,
-    "Application URL origin: " + details.requestUrlOrigin,
-    "Host: " + details.host,
-    "X-Forwarded-Host: " + details.forwardedHost,
-    "X-Forwarded-Proto: " + details.forwardedProto,
-    "Effective protocol: " + details.effectiveProto,
-    "Accepted origins: " + details.acceptedOrigins.join(", "),
-    "Parse error: " + details.parseError
-  ].join("\n");
-}
 function missingDashboardConfig(env) {
   return ["DASHBOARD_USER", "DASHBOARD_PASSWORD"].filter(name =>
     typeof env[name] !== "string" || env[name].trim() === ""
