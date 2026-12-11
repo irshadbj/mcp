@@ -155,6 +155,7 @@ button.danger { background: #b42335; }
 button.mini.danger { background: #b42335; border-color: #b42335; color: #fff; }
 #status{min-height:24px;color:var(--muted);margin-top:10px}dialog{width:min(720px,calc(100% - 28px));max-height:calc(100dvh - 28px);overflow:auto;padding:0;border:0;background:transparent}dialog::backdrop{background:rgba(15,23,42,.56);backdrop-filter:blur(3px)}dialog .panel{box-shadow:0 24px 80px rgba(15,23,42,.22)}.dialogHeader{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.dialogHeader h2{margin:0}#status{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10;background:#172033;color:#fff;padding:9px 14px;border-radius:10px;max-width:calc(100% - 28px)}
 .empty { color: var(--muted); padding: 20px 0; }
+.recordForm[hidden] { display: none !important; }
 .recordForm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
 .recordForm textarea { grid-column: 1 / -1; min-height: 110px; }
 .recordForm .toolbar { grid-column: 1 / -1; margin: 0; }
