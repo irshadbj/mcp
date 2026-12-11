@@ -369,17 +369,31 @@ export async function handleDashboardApi(request, env, url) {
         return Response.json({ error: "A title is required and description cannot be empty." }, { status: 400, headers });
       }
       if (dueDate === false) return Response.json({ error: "due_date must be a valid YYYY-MM-DD date." }, { status: 400, headers });
+      if (body.milestones !== undefined && (!Array.isArray(body.milestones) || body.milestones.length > 100)) {
+        return Response.json({ error: "milestones must be a list of up to 100 steps." }, { status: 400, headers });
+      }
+      const milestones = (body.milestones || []).map((item, index) => ({
+        title: cleanString(item?.title, 200),
+        description: item?.description == null ? null : cleanString(item.description, 10000, false),
+        due_date: dashboardDate(item?.due_date)
+      }));
+      if (milestones.some((item, index) => !item.title || item.description === "" || item.due_date === false)) {
+        return Response.json({ error: "Each milestone needs a title, a valid optional due date, and a non-empty optional description." }, { status: 400, headers });
+      }
       const now = new Date().toISOString();
       const row = await insertOwnedRecord(env, "tasks", {
-        task_id: crypto.randomUUID(),
-        title,
-        description,
-        due_date: dueDate,
-        is_completed: Boolean(body.is_completed),
-        created_at: now,
-        updated_at: now
+        task_id: crypto.randomUUID(), title, description, due_date: dueDate,
+        is_completed: Boolean(body.is_completed), created_at: now, updated_at: now
       });
-      return Response.json(row, { status: 201, headers });
+      const children = [];
+      for (const milestone of milestones) {
+        const child = await insertOwnedRecord(env, "task_milestones", {
+          milestone_id: crypto.randomUUID(), task_id: row.task_id, ...milestone,
+          is_completed: false, created_at: now, updated_at: now
+        });
+        children.push(child);
+      }
+      return Response.json({ ...row, milestones: children }, { status: 201, headers });
     }
   }
 
@@ -444,7 +458,7 @@ export async function handleDashboardApi(request, env, url) {
     if (request.method === "GET") {
       const row = await getOwnedRecord(env, "tasks", "task_id", id);
       return row
-        ? Response.json(row, { headers })
+        ? Response.json({ ...row, milestones: await listTaskMilestones(env, id) }, { headers })
         : Response.json({ error: "Task not found" }, { status: 404, headers });
     }
     if (request.method === "PUT") {
