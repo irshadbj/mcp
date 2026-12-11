@@ -14,6 +14,7 @@ import {
   insertNote,
   insertSkill,
   listOwnedRecords,
+  listTaskMilestones,
   listNotes,
   listPages,
   listSkills,
@@ -336,15 +337,17 @@ export async function handleDashboardApi(request, env, url) {
         : completedParam === "false"
           ? false
           : undefined;
-      return Response.json(
-        await listOwnedRecords(env, "tasks", {
-          query,
-          completed,
-          limit: parseLimit(url.searchParams.get("limit")),
-          searchColumns: ["title", "description"]
-        }),
-        { headers }
-      );
+      const taskRows = await listOwnedRecords(env, "tasks", {
+        query,
+        completed,
+        limit: parseLimit(url.searchParams.get("limit")),
+        searchColumns: ["title", "description"]
+      });
+      const withMilestones = await Promise.all(taskRows.map(async task => ({
+        ...task,
+        milestones: await listTaskMilestones(env, task.task_id)
+      })));
+      return Response.json(withMilestones, { headers });
     }
 
     if (request.method === "POST") {
@@ -371,6 +374,56 @@ export async function handleDashboardApi(request, env, url) {
       });
       return Response.json(row, { status: 201, headers });
     }
+  }
+
+  const taskMilestoneCollection = url.pathname.match(/^\/api\/tasks\/([^/]+)\/milestones$/);
+  if (taskMilestoneCollection) {
+    let taskId;
+    try { taskId = decodeURIComponent(taskMilestoneCollection[1]); }
+    catch { return Response.json({ error: "Invalid task ID" }, { status: 400, headers }); }
+    const task = await getOwnedRecord(env, "tasks", "task_id", taskId);
+    if (!task) return Response.json({ error: "Task not found" }, { status: 404, headers });
+    if (request.method === "GET") return Response.json(await listTaskMilestones(env, taskId), { headers });
+    if (request.method === "POST") {
+      const body = await safeJson(request);
+      if (!body) return Response.json({ error: "Invalid JSON body" }, { status: 400, headers });
+      const title = cleanString(body.title, 200);
+      const description = body.description == null ? null : cleanString(body.description, 10000, false);
+      const dueDate = dashboardDate(body.due_date);
+      if (!title || (body.description != null && description === "")) return Response.json({ error: "A milestone title is required and description cannot be empty." }, { status: 400, headers });
+      if (dueDate === false) return Response.json({ error: "due_date must be a valid YYYY-MM-DD date." }, { status: 400, headers });
+      const now = new Date().toISOString();
+      const row = await insertOwnedRecord(env, "task_milestones", {
+        milestone_id: crypto.randomUUID(), task_id: taskId, title, description,
+        due_date: dueDate, is_completed: false, created_at: now, updated_at: now
+      });
+      return Response.json(row, { status: 201, headers });
+    }
+  }
+
+  const taskMilestoneMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/milestones\/([^/]+)$/);
+  if (taskMilestoneMatch) {
+    let taskId, milestoneId;
+    try { taskId = decodeURIComponent(taskMilestoneMatch[1]); milestoneId = decodeURIComponent(taskMilestoneMatch[2]); }
+    catch { return Response.json({ error: "Invalid milestone ID" }, { status: 400, headers }); }
+    const current = await getOwnedRecord(env, "task_milestones", "milestone_id", milestoneId);
+    if (!current || current.task_id !== taskId) return Response.json({ error: "Milestone not found" }, { status: 404, headers });
+    if (request.method === "PUT") {
+      const body = await safeJson(request);
+      if (!body) return Response.json({ error: "Invalid JSON body" }, { status: 400, headers });
+      const patch = {};
+      if (body.title !== undefined) { patch.title = cleanString(body.title, 200); if (!patch.title) return Response.json({ error: "Title cannot be empty." }, { status: 400, headers }); }
+      if (body.description !== undefined) { patch.description = body.description === null ? null : cleanString(body.description, 10000, false); if (patch.description === "") return Response.json({ error: "Description cannot be empty." }, { status: 400, headers }); }
+      if (body.due_date !== undefined) { patch.due_date = dashboardDate(body.due_date); if (patch.due_date === false) return Response.json({ error: "due_date must be a valid YYYY-MM-DD date." }, { status: 400, headers }); }
+      if (body.is_completed !== undefined) { if (typeof body.is_completed !== "boolean") return Response.json({ error: "is_completed must be a boolean." }, { status: 400, headers }); patch.is_completed = body.is_completed; }
+      if (!Object.keys(patch).length) return Response.json({ error: "At least one milestone field must be provided." }, { status: 400, headers });
+      patch.updated_at = new Date().toISOString();
+      const updated = await updateOwnedRecord(env, "task_milestones", "milestone_id", milestoneId, patch);
+      return updated ? Response.json(updated, { headers }) : Response.json({ error: "Milestone not found" }, { status: 404, headers });
+    }
+    if (request.method === "DELETE") return await deleteOwnedRecord(env, "task_milestones", "milestone_id", milestoneId)
+      ? Response.json({ deleted: true, id: milestoneId }, { headers })
+      : Response.json({ error: "Milestone not found" }, { status: 404, headers });
   }
 
   const taskMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)$/);
