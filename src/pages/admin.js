@@ -349,10 +349,10 @@ dialog .panel {
 }
 
 /* Compact navigation, panel actions and gap-free dashboard columns. */
-header { min-height:62px; padding-top:8px; padding-bottom:8px; }
+header { min-height:50px; padding-top:6px; padding-bottom:6px; }
 .brand img { width:34px; height:34px; border-radius:10px; }
 header h1 { font-size:18px; }
-header .brand .meta { font-size:11px; }
+
 main { display:block; column-count:2; column-gap:20px; column-fill:balance; margin-top:22px; }
 main > .panel { display:inline-block; width:100%; margin:0 0 20px !important; break-inside:avoid; vertical-align:top; }
 main > .panel:first-child { display:block; width:auto; column-span:all; }
@@ -379,7 +379,6 @@ main > .panel:first-child { display:block; width:auto; column-span:all; }
     <img src="/logo.svg" alt="IrshadMCP logo">
     <div>
       <h1>IrshadMCP</h1>
-      <div class="meta">Manage your private data</div>
     </div>
   </div>
   <div style="display:flex;gap:14px;align-items:center"><a class="meta" href="/" style="text-decoration:none">← Home</a><a class="meta" href="/logout" style="text-decoration:none">Sign out ↗</a></div>
