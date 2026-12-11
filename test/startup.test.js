@@ -74,6 +74,7 @@ test("MCP advertises and persists memories and tasks", async () => {
   try {
     const listed = await rpc(1, "tools/list", {});
     const names = listed.result.tools.map(tool => tool.name);
+    assert.ok(!names.some(name => name.includes("milestone")), "milestones must be nested under task tools");
     for (const name of [
       "create_note", "list_notes", "get_note", "update_note", "delete_note",
       "create_skill", "list_skills", "get_skill", "update_skill", "delete_skill",
@@ -163,8 +164,10 @@ test("MCP advertises and persists memories and tasks", async () => {
       name: "update_task",
       arguments: { id: taskId, is_completed: true, milestones: [{ id: milestoneId, is_completed: true }] }
     });
-    assert.equal(JSON.parse(calls.at(-2).init.body).is_completed, true);
-    assert.equal(JSON.parse(calls.at(-1).init.body).is_completed, true);
+    const taskPatchCall = calls.find(call => call.url.includes("/rest/v1/tasks?") && call.init.method === "PATCH");
+    const milestonePatchCall = calls.find(call => call.url.includes("/rest/v1/task_milestones?") && call.init.method === "PATCH");
+    assert.equal(JSON.parse(taskPatchCall.init.body).is_completed, true);
+    assert.equal(JSON.parse(milestonePatchCall.init.body).is_completed, true);
     const fetchedTask = await rpc(8, "tools/call", {
       name: "get_task",
       arguments: { id: taskId }
