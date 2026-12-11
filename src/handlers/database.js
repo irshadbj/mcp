@@ -180,12 +180,9 @@ export const updateSkill = (env, id, patch) => updateNote(env, id, patch, "skill
 export const deleteSkill = (env, id) => deleteNote(env, id, "skills");
 
 function ownerId(env) {
-  // Keep MCP and dashboard records on the same configured owner.
-  // Older deployments without USER_ID should use the authenticated dashboard user,
-  // not silently fall back to the unrelated "system_default" owner.
-  return env.USER_ID && env.USER_ID !== "system_default"
-    ? env.USER_ID
-    : (env.DASHBOARD_USER || "system_default");
+  // The configured dashboard account is the canonical owner for this single-user
+  // deployment. USER_ID remains a fallback for installations without dashboard auth.
+  return env.DASHBOARD_USER || env.USER_ID || "system_default";
 }
 
 export async function listOwnedRecords(
