@@ -265,7 +265,7 @@ export async function handleDashboardApi(request, env, url) {
   }
 
   if (request.method === "GET" && url.pathname === "/api/records/diagnostics") {
-    const owner = env.USER_ID || "system_default";
+    const owner = env.DASHBOARD_USER || env.USER_ID || "system_default";
     const tables = {};
     for (const table of ["memories", "tasks"]) {
       try {
@@ -289,7 +289,7 @@ export async function handleDashboardApi(request, env, url) {
     }
     return Response.json({
       ok: Object.values(tables).every(item => item.ok),
-      owner: { user_id: owner, source: env.USER_ID ? "USER_ID environment variable" : "default fallback" },
+      owner: { user_id: owner, source: env.DASHBOARD_USER ? "DASHBOARD_USER environment variable" : (env.USER_ID ? "USER_ID environment variable" : "default fallback") },
       tables,
       checked_at: new Date().toISOString()
     }, { headers });
