@@ -344,11 +344,17 @@ export async function handleDashboardApi(request, env, url) {
         limit: parseLimit(url.searchParams.get("limit")),
         searchColumns: ["title", "description"]
       });
-      const withMilestones = await Promise.all(taskRows.map(async task => ({
+      const allMilestones = await listTaskMilestones(env);
+      const grouped = new Map();
+      for (const milestone of allMilestones) {
+        const list = grouped.get(milestone.task_id) || [];
+        list.push(milestone);
+        grouped.set(milestone.task_id, list);
+      }
+      return Response.json(taskRows.map(task => ({
         ...task,
-        milestones: await listTaskMilestones(env, task.task_id)
-      })));
-      return Response.json(withMilestones, { headers });
+        milestones: grouped.get(task.task_id) || []
+      })), { headers });
     }
 
     if (request.method === "POST") {
