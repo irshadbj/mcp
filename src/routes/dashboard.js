@@ -43,7 +43,7 @@ export async function handleDashboardRequest(request, env, url) {
   }
 
   if (url.pathname === "/login" && request.method === "POST") {
-    if (request.headers.get("Origin") && request.headers.get("Origin") !== url.origin) {
+    if (!isSameOriginRequest(request, url)) {
       return new Response(loginHtml("Sign-in request rejected."), { status: 403, headers: htmlHeaders() });
     }
     if (!env.DASHBOARD_PASSWORD) {
@@ -98,6 +98,35 @@ export async function handleDashboardRequest(request, env, url) {
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "Request failed" }, { status: 500, headers: { "Cache-Control": "no-store" } });
   }
+}
+
+
+/**
+ * Validate browser form submissions against the public request origin.
+ * Vercel may terminate TLS and forward the request to the app over HTTP,
+ * so the internal request URL alone is not always the browser-visible origin.
+ */
+function isSameOriginRequest(request, url) {
+  const originHeader = request.headers.get("Origin");
+  if (!originHeader) return true;
+
+  let submittedOrigin;
+  try {
+    submittedOrigin = new URL(originHeader).origin;
+  } catch {
+    return false;
+  }
+
+  const candidates = new Set([url.origin]);
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || request.headers.get("host");
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const proto = forwardedProto || url.protocol.replace(/:$/, "");
+
+  if (host && (proto === "http" || proto === "https")) {
+    try { candidates.add(new URL(proto + "://" + host).origin); } catch {}
+  }
+  return candidates.has(submittedOrigin);
 }
 
 function htmlHeaders() {
