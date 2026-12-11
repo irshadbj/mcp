@@ -419,9 +419,22 @@ $("pages").addEventListener("click",async e=>{const b=e.target.closest("button[d
 $("search").addEventListener("input",render);$("tagFilter").addEventListener("input",render);$("newBtn").onclick=()=>{editingKind="note";clearForm();openEditor();};$("newSkillBtn").onclick=()=>{editingKind="skill";clearForm();openEditor();};$("clearBtn").onclick=clearForm;$("closeEditor").onclick=closeEditor;
 $("editorDialog").addEventListener("click",e=>{if(e.target===$("editorDialog"))closeEditor();});$("editorDialog").addEventListener("close",()=>{$("editor").reset();clearForm();});
 $("editor").addEventListener("submit",async e=>{e.preventDefault();const id=$("id").value,payload={title:$("title").value,content:$("content").value,tags:$("tags").value.split(",").map(t=>t.trim()).filter(Boolean)},base=editingKind==="skill"?"/api/skills":"/api/notes";try{await api(id?base+"/"+encodeURIComponent(id):base,{method:id?"PUT":"POST",body:JSON.stringify(payload)});closeEditor();$("status").textContent="Saved successfully.";if(editingKind==="skill")await loadSkills();else await load();}catch(err){$("status").textContent=err.message;}});
-$("deleteBtn").onclick=async()=>{const id=$("id").value;if(!id||!confirm(editingKind==="skill"?"Permanently delete this skill?":"Permanently delete this note?"))return;const base=editingKind==="skill"?"/api/skills":"/api/notes";try{await api(base+"/"+encodeURIComponent(id),{method:"DELETE"});closeEditor();$("status").textContent="Deleted successfully.";if(editingKind==="skill")await loadSkills();else await load();}catch(err){$("status").textContent=err.message;}};load();loadPages();loadSkills();if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
+$("deleteBtn").onclick=async()=>{const id=$("id").value;if(!id||!confirm(editingKind==="skill"?"Permanently delete this skill?":"Permanently delete this note?"))return;const base=editingKind==="skill"?"/api/skills":"/api/notes";try{await api(base+"/"+encodeURIComponent(id),{method:"DELETE"});closeEditor();$("status").textContent="Deleted successfully.";if(editingKind==="skill")await loadSkills();else await load();}catch(err){$("status").textContent=err.message;}};load();loadPages();loadSkills();
+window.addEventListener("error",event=>{
+ const message=event.message||"A script failed to load or execute.";
+ const detail="Dashboard JavaScript error: "+message+(event.filename?"\\nFile: "+event.filename:"")+(event.lineno?"\\nLine: "+event.lineno:"");
+ for(const id of ["memoryDebug","taskDebug"]){const el=$(id);if(el){el.className="recordDiagnostics error";el.textContent=detail;}}
+});
+window.addEventListener("unhandledrejection",event=>{
+ const reason=event.reason;const detail="Unhandled async error: "+(reason?.message||String(reason));
+ for(const id of ["memoryDebug","taskDebug"]){const el=$(id);if(el){el.className="recordDiagnostics error";el.textContent=detail;}}
+});
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
 </script>
 <script>
+try {
+$("memoryDebug").textContent="Memories JavaScript initialising…";
+$("taskDebug").textContent="Tasks JavaScript initialising…";
 let memories=[],tasks=[];
 function memoryCard(m){return '<article class="note"><h3>'+esc(m.title)+'</h3><div class="meta">Updated '+esc(new Date(m.updated_at).toLocaleString())+'</div><div class="notePreview">'+esc(m.content)+'</div><div class="tags">'+(m.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join("")+'</div><div class="recordActions"><button class="mini" data-memory-edit="'+esc(m.id)+'">Edit</button><button class="mini danger" data-memory-delete="'+esc(m.id)+'">Delete</button></div><form class="recordForm inlineEdit" data-memory-form="'+esc(m.id)+'" hidden><input name="title" maxlength="200" required value="'+esc(m.title)+'"><input name="tags" value="'+esc((m.tags||[]).join(", "))+'" placeholder="Tags (comma-separated)"><textarea name="content" maxlength="500000" required>'+esc(m.content)+'</textarea><div class="toolbar"><button type="submit">Save memory</button><button type="button" class="secondary" data-cancel-edit>Cancel</button></div></form></article>';}
 function taskCard(t){
@@ -461,6 +474,11 @@ $("tasks").addEventListener("change",async e=>{
 });
 $("tasks").addEventListener("submit",async e=>{const form=e.target.closest("[data-task-form]");if(!form)return;e.preventDefault();const f=new FormData(form),id=form.dataset.taskForm;try{await api("/api/tasks/"+encodeURIComponent(id),{method:"PUT",body:JSON.stringify({title:f.get("title"),description:f.get("description")||null,due_date:f.get("due_date")||null})});$("status").textContent="Task updated.";await loadTasks();}catch(err){$("status").textContent=err.message;}});
 loadMemories();loadTasks();loadRecordDiagnostics();
+} catch (startupError) {
+ const message="Memories/Tasks initialisation failed: "+(startupError?.message||String(startupError));
+ for(const id of ["memoryDebug","taskDebug"]){const el=$(id);if(el){el.className="recordDiagnostics error";el.textContent=message;}}
+ for(const id of ["memories","tasks"]){const el=$(id);if(el)el.innerHTML='<p class="empty">The section could not start. See the diagnostic details below.</p>';}
+}
 </script>
 </body>
 </html>`;
