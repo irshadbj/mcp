@@ -39,7 +39,11 @@ export async function handleDashboardRequest(request, env, url) {
 
   if (url.pathname === "/login" && request.method === "GET") {
     if (await hasDashboardSession(request, env)) return Response.redirect(new URL("/admin", url), 303);
-    return new Response(loginHtml(), { headers: htmlHeaders() });
+    const missingConfig = missingDashboardConfig(env);
+    const message = missingConfig.length
+      ? "Dashboard configuration error: required environment variable(s) not set: " + missingConfig.join(", ") + "."
+      : "";
+    return new Response(loginHtml(message), { status: missingConfig.length ? 503 : 200, headers: htmlHeaders() });
   }
 
   if (url.pathname === "/login" && request.method === "POST") {
