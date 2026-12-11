@@ -3,7 +3,8 @@ import {
   getOwnedRecord,
   insertOwnedRecord,
   listOwnedRecords,
-  updateOwnedRecord
+  updateOwnedRecord,
+  listTaskMilestones
 } from "./database.js";
 import { cleanString } from "./common.js";
 
@@ -52,6 +53,45 @@ export const tools = [
       },
       required: ["id"]
     }
+  },
+  {
+    name: "create_milestone",
+    description: "Add a milestone to an existing task.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task_id: { type: "string" },
+        title: { type: "string", minLength: 1, maxLength: 200 },
+        description: { type: "string", maxLength: 10000 },
+        due_date: { type: "string", format: "date" }
+      },
+      required: ["task_id", "title"]
+    }
+  },
+  {
+    name: "list_milestones",
+    description: "List all milestones belonging to a task.",
+    inputSchema: { type: "object", properties: { task_id: { type: "string" } }, required: ["task_id"] }
+  },
+  {
+    name: "update_milestone",
+    description: "Update a task milestone.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        title: { type: "string", maxLength: 200 },
+        description: { type: "string", maxLength: 10000 },
+        due_date: { type: ["string", "null"], format: "date" },
+        is_completed: { type: "boolean" }
+      },
+      required: ["id"]
+    }
+  },
+  {
+    name: "delete_milestone",
+    description: "Delete a milestone by ID.",
+    inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] }
   },
   {
     name: "delete_task",
@@ -122,6 +162,56 @@ export async function call(tool, args, env) {
     const updated = await updateOwnedRecord(env, "tasks", "task_id", id, patch);
     if (!updated) throw new Error("Task not found.");
     return updated;
+  }
+  if (tool === "create_milestone") {
+    const taskId = cleanString(args.task_id, 100);
+    if (!(await getOwnedRecord(env, "tasks", "task_id", taskId))) throw new Error("Task not found.");
+    const title = cleanString(args.title, 200);
+    if (!title) throw new Error("title is required.");
+    const description = args.description === undefined ? null : cleanString(args.description, 10000, false);
+    if (args.description !== undefined && description === "") throw new Error("description cannot be empty.");
+    const now = new Date().toISOString();
+    const row = await insertOwnedRecord(env, "task_milestones", {
+      milestone_id: crypto.randomUUID(), task_id: taskId, title, description,
+      due_date: normalizeDate(args.due_date), is_completed: false,
+      created_at: now, updated_at: now
+    });
+    if (!row) throw new Error("Milestone could not be saved.");
+    return row;
+  }
+  if (tool === "list_milestones") {
+    const taskId = cleanString(args.task_id, 100);
+    if (!(await getOwnedRecord(env, "tasks", "task_id", taskId))) throw new Error("Task not found.");
+    return listTaskMilestones(env, taskId);
+  }
+  if (tool === "update_milestone") {
+    const id = cleanString(args.id, 100);
+    const current = await getOwnedRecord(env, "task_milestones", "milestone_id", id);
+    if (!current) throw new Error("Milestone not found.");
+    const patch = {};
+    if (args.title !== undefined) {
+      patch.title = cleanString(args.title, 200);
+      if (!patch.title) throw new Error("title cannot be empty.");
+    }
+    if (args.description !== undefined) {
+      patch.description = args.description === null ? null : cleanString(args.description, 10000, false);
+      if (patch.description === "") throw new Error("description cannot be empty.");
+    }
+    if (args.due_date !== undefined) patch.due_date = normalizeDate(args.due_date);
+    if (args.is_completed !== undefined) {
+      if (typeof args.is_completed !== "boolean") throw new Error("is_completed must be a boolean.");
+      patch.is_completed = args.is_completed;
+    }
+    if (!Object.keys(patch).length) throw new Error("At least one milestone field must be provided.");
+    patch.updated_at = new Date().toISOString();
+    const updated = await updateOwnedRecord(env, "task_milestones", "milestone_id", id, patch);
+    if (!updated) throw new Error("Milestone not found.");
+    return updated;
+  }
+  if (tool === "delete_milestone") {
+    const id = cleanString(args.id, 100);
+    if (!(await deleteOwnedRecord(env, "task_milestones", "milestone_id", id))) throw new Error("Milestone not found.");
+    return { deleted: true, id };
   }
   if (tool === "delete_task") {
     const id = cleanString(args.id, 100);
