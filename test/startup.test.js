@@ -29,7 +29,7 @@ test("MCP advertises and persists memories and tasks", async () => {
     calls.push({ url: String(input), init });
     const url = new URL(String(input));
     const table = url.pathname.split("/").pop();
-    const primaryKey = table === "tasks" ? "task_id" : "id";
+    const primaryKey = table === "tasks" ? "task_id" : table === "task_milestones" ? "milestone_id" : "id";
     const recordKey = `${table}:${url.searchParams.get(primaryKey)?.slice(3) || ""}`;
     if (init.method === "POST") {
       const row = JSON.parse(init.body);
@@ -48,8 +48,13 @@ test("MCP advertises and persists memories and tasks", async () => {
       records.delete(recordKey);
       return Response.json(row ? [row] : []);
     }
-    const row = records.get(recordKey);
-    return Response.json(row ? [row] : []);
+    if (url.searchParams.has(primaryKey)) {
+      const row = records.get(recordKey);
+      return Response.json(row ? [row] : []);
+    }
+    return Response.json([...records.entries()]
+      .filter(([key]) => key.startsWith(`${table}:`))
+      .map(([, row]) => row));
   };
 
   const rpc = async (id, name, args) => {
@@ -69,6 +74,7 @@ test("MCP advertises and persists memories and tasks", async () => {
   try {
     const listed = await rpc(1, "tools/list", {});
     const names = listed.result.tools.map(tool => tool.name);
+    assert.ok(!names.some(name => name.includes("milestone")), "milestones must be nested under task tools");
     for (const name of [
       "create_note", "list_notes", "get_note", "update_note", "delete_note",
       "create_skill", "list_skills", "get_skill", "update_skill", "delete_skill",
@@ -129,35 +135,53 @@ test("MCP advertises and persists memories and tasks", async () => {
     });
     assert.equal(calls.at(-1).init.method, "DELETE");
 
-    await rpc(6, "tools/call", {
+    const createdTask = await rpc(6, "tools/call", {
       name: "create_task",
-      arguments: { title: "Ship feature", due_date: "2026-11-10" }
+      arguments: {
+        title: "Host a website",
+        due_date: "2026-11-10",
+        milestones: [
+          { title: "Purchase domain" },
+          { title: "Purchase hosting" },
+          { title: "Deploy website" }
+        ]
+      }
     });
-    const taskCall = calls.at(-1);
-    assert.match(taskCall.url, /\/rest\/v1\/tasks$/);
+    assert.equal(createdTask.result.isError, undefined);
+    const taskCall = calls.find(call => call.url.endsWith("/rest/v1/tasks"));
     const taskRow = JSON.parse(taskCall.init.body);
     assert.equal(taskRow.user_id, "test-user");
     assert.equal(taskRow.due_date, "2026-11-10");
     assert.equal(taskRow.is_completed, false);
     const taskId = taskRow.task_id;
+    const milestoneRows = [...records.entries()]
+      .filter(([key]) => key.startsWith("task_milestones:"))
+      .map(([, row]) => row);
+    assert.deepEqual(milestoneRows.map(row => row.title), ["Purchase domain", "Purchase hosting", "Deploy website"]);
+    assert.ok(milestoneRows.every(row => row.task_id === taskId && row.user_id === "test-user"));
+    const milestoneId = milestoneRows[0].milestone_id;
     await rpc(7, "tools/call", {
       name: "update_task",
-      arguments: { id: taskId, is_completed: true }
+      arguments: { id: taskId, is_completed: true, milestones: [{ id: milestoneId, is_completed: true }] }
     });
-    assert.equal(JSON.parse(calls.at(-1).init.body).is_completed, true);
+    const taskPatchCall = calls.find(call => call.url.includes("/rest/v1/tasks?") && call.init.method === "PATCH");
+    const milestonePatchCall = calls.find(call => call.url.includes("/rest/v1/task_milestones?") && call.init.method === "PATCH");
+    assert.equal(JSON.parse(taskPatchCall.init.body).is_completed, true);
+    assert.equal(JSON.parse(milestonePatchCall.init.body).is_completed, true);
     const fetchedTask = await rpc(8, "tools/call", {
       name: "get_task",
       arguments: { id: taskId }
     });
     assert.match(fetchedTask.result.content[0].text, /"is_completed": true/);
-
+    assert.match(fetchedTask.result.content[0].text, /Purchase domain/);
     await rpc(9, "tools/call", {
       name: "list_tasks",
-      arguments: { completed: false }
+      arguments: { completed: true }
     });
-    const listUrl = new URL(calls.at(-1).url);
+    const listCall = calls.find(call => call.url.includes("/rest/v1/tasks?") && call.url.includes("is_completed=eq.true"));
+    const listUrl = new URL(listCall.url);
     assert.equal(listUrl.searchParams.get("user_id"), "eq.test-user");
-    assert.equal(listUrl.searchParams.get("is_completed"), "eq.false");
+    assert.equal(listUrl.searchParams.get("is_completed"), "eq.true");
     await rpc(10, "tools/call", {
       name: "delete_task",
       arguments: { id: taskId }
@@ -185,7 +209,8 @@ test("public and dashboard routes remain separately wired", async () => {
   process.env.DASHBOARD_PASSWORD = "test-password";
   try {
     const dashboard = await app.request("/admin");
-    assert.equal(dashboard.status, 401);
+    assert.equal(dashboard.status, 200);
+    assert.match(await dashboard.text(), /Sign in/);
   } finally {
     if (previous === undefined) delete process.env.DASHBOARD_PASSWORD;
     else process.env.DASHBOARD_PASSWORD = previous;
@@ -210,7 +235,7 @@ test("dashboard exposes memory and task management with user-scoped API access",
     const url = new URL(String(input));
     calls.push(url);
     const table = url.pathname.split("/").pop();
-    const key = table === "tasks" ? "task_id" : "id";
+    const key = table === "tasks" ? "task_id" : table === "task_milestones" ? "milestone_id" : "id";
     const id = url.searchParams.get(key)?.slice(3);
     if (init.method === "POST") {
       const row = JSON.parse(init.body);
@@ -274,19 +299,35 @@ test("dashboard exposes memory and task management with user-scoped API access",
     assert.equal(memoryDeleteResponse.status, 200);
 
     const createdTaskResponse = await call("/api/tasks", "POST", {
-      title: "Dashboard task",
-      due_date: "2026-11-12"
+      title: "Host a website",
+      due_date: "2026-11-12",
+      milestones: [
+        { title: "Purchase domain" },
+        { title: "Purchase hosting" },
+        { title: "Deploy website" }
+      ]
     });
     assert.equal(createdTaskResponse.status, 201);
     const task = await createdTaskResponse.json();
     assert.equal(task.user_id, "dashboard-user");
+    assert.deepEqual(task.milestones.map(item => item.title), ["Purchase domain", "Purchase hosting", "Deploy website"]);
     const updatedTaskResponse = await call(`/api/tasks/${task.task_id}`, "PUT", {
       is_completed: true
     });
     assert.equal(updatedTaskResponse.status, 200);
     assert.equal((await updatedTaskResponse.json()).is_completed, true);
+    const milestone = task.milestones[0];
+    assert.equal(milestone.user_id, "dashboard-user");
+    assert.equal(milestone.task_id, task.task_id);
     const listedTasks = await (await call("/api/tasks?completed=true")).json();
     assert.equal(listedTasks[0].task_id, task.task_id);
+    assert.equal(listedTasks[0].milestones[0].milestone_id, milestone.milestone_id);
+    const milestoneUpdate = await call(`/api/tasks/${task.task_id}/milestones/${milestone.milestone_id}`, "PUT", {
+      is_completed: true
+    });
+    assert.equal(milestoneUpdate.status, 200);
+    const milestoneDelete = await call(`/api/tasks/${task.task_id}/milestones/${milestone.milestone_id}`, "DELETE");
+    assert.equal(milestoneDelete.status, 200);
     assert.ok(calls.some(url =>
       url.pathname.endsWith("/tasks") &&
       url.searchParams.get("user_id") === "eq.dashboard-user" &&
@@ -389,5 +430,42 @@ test("page shelf lists booklets and nested routes list and serve their pages", a
     if (previous.key === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     else process.env.SUPABASE_SERVICE_ROLE_KEY = previous.key;
     globalThis.fetch = previous.fetch;
+  }
+});
+
+test("dashboard login issues a signed session cookie", async () => {
+  const previous = {
+    password: process.env.DASHBOARD_PASSWORD,
+    user: process.env.DASHBOARD_USER,
+    secret: process.env.DASHBOARD_SESSION_SECRET
+  };
+  process.env.DASHBOARD_PASSWORD = "login-test-password";
+  process.env.DASHBOARD_USER = "workspace-admin";
+  process.env.DASHBOARD_SESSION_SECRET = "a-long-test-only-session-signing-secret";
+  try {
+    const form = new URLSearchParams({ username: "workspace-admin", password: "login-test-password" });
+    const login = await app.request("/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString()
+    });
+    assert.equal(login.status, 303);
+    assert.equal(login.headers.get("location"), "/admin");
+    const cookie = login.headers.get("set-cookie");
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /SameSite=Strict/);
+    const dashboard = await app.request("/admin", { headers: { Cookie: cookie.split(";")[0] } });
+    assert.equal(dashboard.status, 200);
+    assert.match(await dashboard.text(), /IrshadMCP/);
+    const rejected = await app.request("/admin", { headers: { Cookie: "irshadmcp_session=invalid" } });
+    assert.equal(rejected.status, 200);
+    assert.match(await rejected.text(), /Sign in/);
+  } finally {
+    if (previous.password === undefined) delete process.env.DASHBOARD_PASSWORD;
+    else process.env.DASHBOARD_PASSWORD = previous.password;
+    if (previous.user === undefined) delete process.env.DASHBOARD_USER;
+    else process.env.DASHBOARD_USER = previous.user;
+    if (previous.secret === undefined) delete process.env.DASHBOARD_SESSION_SECRET;
+    else process.env.DASHBOARD_SESSION_SECRET = previous.secret;
   }
 });

@@ -1,4 +1,5 @@
 import { dashboardHtml } from "../pages/admin.js";
+import { loginHtml } from "../pages/login.js";
 import {
   dbReady,
   deleteNote,
@@ -13,6 +14,7 @@ import {
   insertNote,
   insertSkill,
   listOwnedRecords,
+  listTaskMilestones,
   listNotes,
   listPages,
   listSkills,
@@ -31,15 +33,65 @@ import {
 } from "../handlers/common.js";
 
 export async function handleDashboardRequest(request, env, url) {
-  if (!(url.pathname === "/admin" || url.pathname === "/admin/" || url.pathname.startsWith("/api/"))) return null;
-  const denied = dashboardAuth(request, env);
-  if (denied) return denied;
-  if ((url.pathname === "/admin" || url.pathname === "/admin/") && request.method === "GET") {
-    return new Response(dashboardHtml(), {
-      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }
+  const isAdmin = url.pathname === "/admin" || url.pathname === "/admin/";
+  const isApi = url.pathname.startsWith("/api/");
+  if (!isAdmin && !isApi && url.pathname !== "/login" && url.pathname !== "/logout") return null;
+
+  if (url.pathname === "/login" && request.method === "GET") {
+    if (await hasDashboardSession(request, env)) return Response.redirect(new URL("/admin", url), 303);
+    return new Response(loginHtml(), { headers: htmlHeaders() });
+  }
+
+  if (url.pathname === "/login" && request.method === "POST") {
+    if (request.headers.get("Origin") && request.headers.get("Origin") !== url.origin) {
+      return new Response(loginHtml("Sign-in request rejected."), { status: 403, headers: htmlHeaders() });
+    }
+    if (!env.DASHBOARD_PASSWORD) {
+      return new Response("Dashboard is not configured. Set DASHBOARD_PASSWORD.", { status: 503 });
+    }
+    let form;
+    try { form = await request.formData(); } catch { form = new FormData(); }
+    const user = String(form.get("username") || "");
+    const pass = String(form.get("password") || "");
+    if (!constantTimeEqual(user, env.DASHBOARD_USER || "admin") ||
+        !constantTimeEqual(pass, env.DASHBOARD_PASSWORD)) {
+      return new Response(loginHtml("The username or password is incorrect."), {
+        status: 401, headers: htmlHeaders()
+      });
+    }
+    const token = await createDashboardSession(env, user);
+    return new Response(null, {
+      status: 303,
+      headers: {
+        Location: "/admin",
+        "Set-Cookie": sessionCookie(token, 28800),
+        "Cache-Control": "no-store"
+      }
     });
   }
-  if (!url.pathname.startsWith("/api/")) return null;
+
+  if (url.pathname === "/logout") {
+    return new Response(null, {
+      status: 303,
+      headers: { Location: "/login", "Set-Cookie": sessionCookie("", 0), "Cache-Control": "no-store" }
+    });
+  }
+
+  const denied = await dashboardAuth(request, env);
+  if (denied) {
+    if (denied.status === 503) return denied;
+    if (isApi) return Response.json({ error: "Authentication required" }, {
+      status: 401, headers: { "Cache-Control": "no-store" }
+    });
+    return new Response(loginHtml(), { headers: htmlHeaders() });
+  }
+
+  if (isAdmin && request.method === "GET") {
+    return new Response(dashboardHtml(), {
+      headers: { ...htmlHeaders(), "X-Content-Type-Options": "nosniff" }
+    });
+  }
+  if (!isApi) return null;
   if (!dbReady(env)) return Response.json({ error: "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY" }, { status: 500 });
   try {
     return await handleDashboardApi(request, env, url);
@@ -47,72 +99,86 @@ export async function handleDashboardRequest(request, env, url) {
     return Response.json({ error: error instanceof Error ? error.message : "Request failed" }, { status: 500, headers: { "Cache-Control": "no-store" } });
   }
 }
-export function dashboardAuth(request, env) {
-  // Fail closed if the dashboard password has not been configured.
-  if (!env.DASHBOARD_PASSWORD) {
-    return new Response(
-      "Dashboard is not configured. Set DASHBOARD_PASSWORD in the Vercel project environment variables.",
-      {
-        status: 503,
-        headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store"
-        }
-      }
-    );
-  }
 
-  const expectedUser = env.DASHBOARD_USER || "admin";
-  const auth = request.headers.get("Authorization") || "";
+function htmlHeaders() {
+  return { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+}
 
-  if (!auth.startsWith("Basic ")) {
-    return new Response("Authentication required", {
-      status: 401,
-      headers: {
-        "WWW-Authenticate": 'Basic realm="Notes Dashboard", charset="UTF-8"',
-        "Cache-Control": "no-store"
-      }
-    });
-  }
-
-  let decoded = "";
+const SESSION_COOKIE = "irshadmcp_session";
+const SESSION_SECONDS = 8 * 60 * 60;
+function base64url(value) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+function fromBase64url(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return new TextDecoder().decode(Uint8Array.from(binary, c => c.charCodeAt(0)));
+}
+async function sessionSignature(env, value) {
+  const secret = env.DASHBOARD_SESSION_SECRET || env.DASHBOARD_PASSWORD;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
+  let binary = "";
+  for (const byte of new Uint8Array(signature)) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+async function createDashboardSession(env, user) {
+  const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
+  const payload = base64url(JSON.stringify({ user, expires }));
+  const signature = await sessionSignature(env, payload);
+  return payload + "." + signature;
+}
+function sessionCookie(token, maxAge) {
+  return SESSION_COOKIE + "=" + token + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=" + maxAge;
+}
+async function hasDashboardSession(request, env) {
+  if (!env.DASHBOARD_PASSWORD) return false;
+  const cookieHeader = request.headers.get("Cookie") || "";
+  const cookie = cookieHeader.split(";").map(v => v.trim()).find(v => v.startsWith(SESSION_COOKIE + "="));
+  if (!cookie) return false;
+  const token = cookie.slice(SESSION_COOKIE.length + 1);
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  let payload;
+  try { payload = JSON.parse(fromBase64url(parts[0])); } catch { return false; }
+  if (!payload || payload.user !== (env.DASHBOARD_USER || "admin") ||
+      !Number.isInteger(payload.expires) || payload.expires <= Math.floor(Date.now() / 1000)) return false;
   try {
-    decoded = atob(auth.slice(6));
-  } catch {}
-
-  const colon = decoded.indexOf(":");
-  const user = colon >= 0 ? decoded.slice(0, colon) : "";
-  const pass = colon >= 0 ? decoded.slice(colon + 1) : "";
-
-  if (
-    !constantTimeEqual(user, expectedUser) ||
-    !constantTimeEqual(pass, env.DASHBOARD_PASSWORD)
-  ) {
-    return new Response("Invalid username or password", {
-      status: 401,
-      headers: {
-        "WWW-Authenticate": 'Basic realm="Notes Dashboard", charset="UTF-8"',
-        "Cache-Control": "no-store"
-      }
+    const expected = await sessionSignature(env, parts[0]);
+    return constantTimeEqual(parts[1], expected);
+  } catch { return false; }
+}
+export async function dashboardAuth(request, env) {
+  if (!env.DASHBOARD_PASSWORD) {
+    return new Response("Dashboard is not configured. Set DASHBOARD_PASSWORD.", {
+      status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }
     });
   }
+  if (await hasDashboardSession(request, env)) return null;
 
-  return null;
+  // Retain Basic auth for scripts and existing integrations; browsers use the sign-in screen.
+  const auth = request.headers.get("Authorization") || "";
+  if (auth.startsWith("Basic ")) {
+    let decoded = "";
+    try { decoded = atob(auth.slice(6)); } catch {}
+    const colon = decoded.indexOf(":");
+    const user = colon >= 0 ? decoded.slice(0, colon) : "";
+    const pass = colon >= 0 ? decoded.slice(colon + 1) : "";
+    if (constantTimeEqual(user, env.DASHBOARD_USER || "admin") &&
+        constantTimeEqual(pass, env.DASHBOARD_PASSWORD)) return null;
+  }
+  return new Response("Authentication required", { status: 401, headers: { "Cache-Control": "no-store" } });
 }
 
 function constantTimeEqual(a, b) {
   const x = new TextEncoder().encode(String(a));
   const y = new TextEncoder().encode(String(b));
-
   let diff = x.length ^ y.length;
   const n = Math.max(x.length, y.length);
-
-  for (let i = 0; i < n; i++) {
-    diff |=
-      (x[i % (x.length || 1)] || 0) ^
-      (y[i % (y.length || 1)] || 0);
-  }
-
+  for (let i = 0; i < n; i++) diff |= (x[i] || 0) ^ (y[i] || 0);
   return diff === 0;
 }
 
@@ -272,15 +338,23 @@ export async function handleDashboardApi(request, env, url) {
         : completedParam === "false"
           ? false
           : undefined;
-      return Response.json(
-        await listOwnedRecords(env, "tasks", {
-          query,
-          completed,
-          limit: parseLimit(url.searchParams.get("limit")),
-          searchColumns: ["title", "description"]
-        }),
-        { headers }
-      );
+      const taskRows = await listOwnedRecords(env, "tasks", {
+        query,
+        completed,
+        limit: parseLimit(url.searchParams.get("limit")),
+        searchColumns: ["title", "description"]
+      });
+      const allMilestones = await listTaskMilestones(env);
+      const grouped = new Map();
+      for (const milestone of allMilestones) {
+        const list = grouped.get(milestone.task_id) || [];
+        list.push(milestone);
+        grouped.set(milestone.task_id, list);
+      }
+      return Response.json(taskRows.map(task => ({
+        ...task,
+        milestones: grouped.get(task.task_id) || []
+      })), { headers });
     }
 
     if (request.method === "POST") {
@@ -295,18 +369,82 @@ export async function handleDashboardApi(request, env, url) {
         return Response.json({ error: "A title is required and description cannot be empty." }, { status: 400, headers });
       }
       if (dueDate === false) return Response.json({ error: "due_date must be a valid YYYY-MM-DD date." }, { status: 400, headers });
+      if (body.milestones !== undefined && (!Array.isArray(body.milestones) || body.milestones.length > 100)) {
+        return Response.json({ error: "milestones must be a list of up to 100 steps." }, { status: 400, headers });
+      }
+      const milestones = (body.milestones || []).map((item, index) => ({
+        title: cleanString(item?.title, 200),
+        description: item?.description == null ? null : cleanString(item.description, 10000, false),
+        due_date: dashboardDate(item?.due_date)
+      }));
+      if (milestones.some((item, index) => !item.title || item.description === "" || item.due_date === false)) {
+        return Response.json({ error: "Each milestone needs a title, a valid optional due date, and a non-empty optional description." }, { status: 400, headers });
+      }
       const now = new Date().toISOString();
       const row = await insertOwnedRecord(env, "tasks", {
-        task_id: crypto.randomUUID(),
-        title,
-        description,
-        due_date: dueDate,
-        is_completed: Boolean(body.is_completed),
-        created_at: now,
-        updated_at: now
+        task_id: crypto.randomUUID(), title, description, due_date: dueDate,
+        is_completed: Boolean(body.is_completed), created_at: now, updated_at: now
+      });
+      const children = [];
+      for (const milestone of milestones) {
+        const child = await insertOwnedRecord(env, "task_milestones", {
+          milestone_id: crypto.randomUUID(), task_id: row.task_id, ...milestone,
+          is_completed: false, created_at: now, updated_at: now
+        });
+        children.push(child);
+      }
+      return Response.json({ ...row, milestones: children }, { status: 201, headers });
+    }
+  }
+
+  const taskMilestoneCollection = url.pathname.match(/^\/api\/tasks\/([^/]+)\/milestones$/);
+  if (taskMilestoneCollection) {
+    let taskId;
+    try { taskId = decodeURIComponent(taskMilestoneCollection[1]); }
+    catch { return Response.json({ error: "Invalid task ID" }, { status: 400, headers }); }
+    const task = await getOwnedRecord(env, "tasks", "task_id", taskId);
+    if (!task) return Response.json({ error: "Task not found" }, { status: 404, headers });
+    if (request.method === "GET") return Response.json(await listTaskMilestones(env, taskId), { headers });
+    if (request.method === "POST") {
+      const body = await safeJson(request);
+      if (!body) return Response.json({ error: "Invalid JSON body" }, { status: 400, headers });
+      const title = cleanString(body.title, 200);
+      const description = body.description == null ? null : cleanString(body.description, 10000, false);
+      const dueDate = dashboardDate(body.due_date);
+      if (!title || (body.description != null && description === "")) return Response.json({ error: "A milestone title is required and description cannot be empty." }, { status: 400, headers });
+      if (dueDate === false) return Response.json({ error: "due_date must be a valid YYYY-MM-DD date." }, { status: 400, headers });
+      const now = new Date().toISOString();
+      const row = await insertOwnedRecord(env, "task_milestones", {
+        milestone_id: crypto.randomUUID(), task_id: taskId, title, description,
+        due_date: dueDate, is_completed: false, created_at: now, updated_at: now
       });
       return Response.json(row, { status: 201, headers });
     }
+  }
+
+  const taskMilestoneMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/milestones\/([^/]+)$/);
+  if (taskMilestoneMatch) {
+    let taskId, milestoneId;
+    try { taskId = decodeURIComponent(taskMilestoneMatch[1]); milestoneId = decodeURIComponent(taskMilestoneMatch[2]); }
+    catch { return Response.json({ error: "Invalid milestone ID" }, { status: 400, headers }); }
+    const current = await getOwnedRecord(env, "task_milestones", "milestone_id", milestoneId);
+    if (!current || current.task_id !== taskId) return Response.json({ error: "Milestone not found" }, { status: 404, headers });
+    if (request.method === "PUT") {
+      const body = await safeJson(request);
+      if (!body) return Response.json({ error: "Invalid JSON body" }, { status: 400, headers });
+      const patch = {};
+      if (body.title !== undefined) { patch.title = cleanString(body.title, 200); if (!patch.title) return Response.json({ error: "Title cannot be empty." }, { status: 400, headers }); }
+      if (body.description !== undefined) { patch.description = body.description === null ? null : cleanString(body.description, 10000, false); if (patch.description === "") return Response.json({ error: "Description cannot be empty." }, { status: 400, headers }); }
+      if (body.due_date !== undefined) { patch.due_date = dashboardDate(body.due_date); if (patch.due_date === false) return Response.json({ error: "due_date must be a valid YYYY-MM-DD date." }, { status: 400, headers }); }
+      if (body.is_completed !== undefined) { if (typeof body.is_completed !== "boolean") return Response.json({ error: "is_completed must be a boolean." }, { status: 400, headers }); patch.is_completed = body.is_completed; }
+      if (!Object.keys(patch).length) return Response.json({ error: "At least one milestone field must be provided." }, { status: 400, headers });
+      patch.updated_at = new Date().toISOString();
+      const updated = await updateOwnedRecord(env, "task_milestones", "milestone_id", milestoneId, patch);
+      return updated ? Response.json(updated, { headers }) : Response.json({ error: "Milestone not found" }, { status: 404, headers });
+    }
+    if (request.method === "DELETE") return await deleteOwnedRecord(env, "task_milestones", "milestone_id", milestoneId)
+      ? Response.json({ deleted: true, id: milestoneId }, { headers })
+      : Response.json({ error: "Milestone not found" }, { status: 404, headers });
   }
 
   const taskMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)$/);
@@ -320,7 +458,7 @@ export async function handleDashboardApi(request, env, url) {
     if (request.method === "GET") {
       const row = await getOwnedRecord(env, "tasks", "task_id", id);
       return row
-        ? Response.json(row, { headers })
+        ? Response.json({ ...row, milestones: await listTaskMilestones(env, id) }, { headers })
         : Response.json({ error: "Task not found" }, { status: 404, headers });
     }
     if (request.method === "PUT") {
