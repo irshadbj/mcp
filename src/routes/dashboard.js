@@ -14,7 +14,6 @@ import {
   insertNote,
   insertSkill,
   listOwnedRecords,
-  listTaskMilestones,
   listNotes,
   listPages,
   listSkills,
@@ -268,7 +267,7 @@ export async function handleDashboardApi(request, env, url) {
   if (request.method === "GET" && url.pathname === "/api/records/diagnostics") {
     const owner = env.USER_ID || "system_default";
     const tables = {};
-    for (const table of ["memories", "tasks", "task_milestones"]) {
+    for (const table of ["memories", "tasks"]) {
       try {
         const rows = await listOwnedRecords(env, table, {
           limit: 1000,
@@ -372,67 +371,30 @@ export async function handleDashboardApi(request, env, url) {
     if (request.method === "GET") {
       const query = (url.searchParams.get("q") || "").trim().slice(0, 200);
       const completedParam = url.searchParams.get("completed");
-      const completed = completedParam === "true"
-        ? true
-        : completedParam === "false"
-          ? false
-          : undefined;
-      const taskRows = await listOwnedRecords(env, "tasks", {
-        query,
-        completed,
-        limit: parseLimit(url.searchParams.get("limit")),
+      const completed = completedParam === "true" ? true : completedParam === "false" ? false : undefined;
+      const tasks = await listOwnedRecords(env, "tasks", {
+        query, completed, limit: parseLimit(url.searchParams.get("limit")),
         searchColumns: ["title", "description"]
       });
-      const allMilestones = await listTaskMilestones(env);
-      const grouped = new Map();
-      for (const milestone of allMilestones) {
-        const list = grouped.get(milestone.task_id) || [];
-        list.push(milestone);
-        grouped.set(milestone.task_id, list);
-      }
-      return Response.json(taskRows.map(task => ({
-        ...task,
-        milestones: grouped.get(task.task_id) || []
-      })), { headers });
+      return Response.json(tasks.map(task => ({ ...task, milestones: normalizeStoredMilestones(task.milestones) })), { headers });
     }
-
     if (request.method === "POST") {
       const body = await safeJson(request);
       if (!body) return Response.json({ error: "Invalid JSON body" }, { status: 400, headers });
       const title = cleanString(body.title, 200);
-      const description = body.description === undefined || body.description === null
-        ? null
-        : cleanString(body.description, 50000, false);
+      const description = body.description == null ? null : cleanString(body.description, 50000, false);
       const dueDate = dashboardDate(body.due_date);
-      if (!title || (body.description != null && description === "")) {
-        return Response.json({ error: "A title is required and description cannot be empty." }, { status: 400, headers });
-      }
+      if (!title || (body.description != null && description === "")) return Response.json({ error: "A title is required and description cannot be empty." }, { status: 400, headers });
       if (dueDate === false) return Response.json({ error: "due_date must be a valid YYYY-MM-DD date." }, { status: 400, headers });
-      if (body.milestones !== undefined && (!Array.isArray(body.milestones) || body.milestones.length > 100)) {
-        return Response.json({ error: "milestones must be a list of up to 100 steps." }, { status: 400, headers });
-      }
-      const milestones = (body.milestones || []).map((item, index) => ({
-        title: cleanString(item?.title, 200),
-        description: item?.description == null ? null : cleanString(item.description, 10000, false),
-        due_date: dashboardDate(item?.due_date)
-      }));
-      if (milestones.some((item, index) => !item.title || item.description === "" || item.due_date === false)) {
-        return Response.json({ error: "Each milestone needs a title, a valid optional due date, and a non-empty optional description." }, { status: 400, headers });
-      }
+      let milestones;
+      try { milestones = normalizeDashboardMilestones(body.milestones || []); }
+      catch (error) { return Response.json({ error: error.message }, { status: 400, headers }); }
       const now = new Date().toISOString();
       const row = await insertOwnedRecord(env, "tasks", {
         task_id: crypto.randomUUID(), title, description, due_date: dueDate,
-        is_completed: Boolean(body.is_completed), created_at: now, updated_at: now
+        is_completed: Boolean(body.is_completed), milestones, created_at: now, updated_at: now
       });
-      const children = [];
-      for (const milestone of milestones) {
-        const child = await insertOwnedRecord(env, "task_milestones", {
-          milestone_id: crypto.randomUUID(), task_id: row.task_id, ...milestone,
-          is_completed: false, created_at: now, updated_at: now
-        });
-        children.push(child);
-      }
-      return Response.json({ ...row, milestones: children }, { status: 201, headers });
+      return Response.json({ ...row, milestones: normalizeStoredMilestones(row?.milestones) }, { status: 201, headers });
     }
   }
 
@@ -443,7 +405,8 @@ export async function handleDashboardApi(request, env, url) {
     catch { return Response.json({ error: "Invalid task ID" }, { status: 400, headers }); }
     const task = await getOwnedRecord(env, "tasks", "task_id", taskId);
     if (!task) return Response.json({ error: "Task not found" }, { status: 404, headers });
-    if (request.method === "GET") return Response.json(await listTaskMilestones(env, taskId), { headers });
+    const milestones = normalizeStoredMilestones(task.milestones);
+    if (request.method === "GET") return Response.json(milestones, { headers });
     if (request.method === "POST") {
       const body = await safeJson(request);
       if (!body) return Response.json({ error: "Invalid JSON body" }, { status: 400, headers });
@@ -453,11 +416,9 @@ export async function handleDashboardApi(request, env, url) {
       if (!title || (body.description != null && description === "")) return Response.json({ error: "A milestone title is required and description cannot be empty." }, { status: 400, headers });
       if (dueDate === false) return Response.json({ error: "due_date must be a valid YYYY-MM-DD date." }, { status: 400, headers });
       const now = new Date().toISOString();
-      const row = await insertOwnedRecord(env, "task_milestones", {
-        milestone_id: crypto.randomUUID(), task_id: taskId, title, description,
-        due_date: dueDate, is_completed: false, created_at: now, updated_at: now
-      });
-      return Response.json(row, { status: 201, headers });
+      const milestone = { milestone_id: crypto.randomUUID(), task_id: taskId, title, description, due_date: dueDate, is_completed: false, created_at: now, updated_at: now };
+      const updated = await updateOwnedRecord(env, "tasks", "task_id", taskId, { milestones: [...milestones, milestone], updated_at: now });
+      return Response.json(milestone, { status: 201, headers });
     }
   }
 
@@ -466,8 +427,11 @@ export async function handleDashboardApi(request, env, url) {
     let taskId, milestoneId;
     try { taskId = decodeURIComponent(taskMilestoneMatch[1]); milestoneId = decodeURIComponent(taskMilestoneMatch[2]); }
     catch { return Response.json({ error: "Invalid milestone ID" }, { status: 400, headers }); }
-    const current = await getOwnedRecord(env, "task_milestones", "milestone_id", milestoneId);
-    if (!current || current.task_id !== taskId) return Response.json({ error: "Milestone not found" }, { status: 404, headers });
+    const task = await getOwnedRecord(env, "tasks", "task_id", taskId);
+    if (!task) return Response.json({ error: "Task not found" }, { status: 404, headers });
+    const milestones = normalizeStoredMilestones(task.milestones);
+    const index = milestones.findIndex(item => item.milestone_id === milestoneId);
+    if (index < 0) return Response.json({ error: "Milestone not found" }, { status: 404, headers });
     if (request.method === "PUT") {
       const body = await safeJson(request);
       if (!body) return Response.json({ error: "Invalid JSON body" }, { status: 400, headers });
@@ -478,12 +442,15 @@ export async function handleDashboardApi(request, env, url) {
       if (body.is_completed !== undefined) { if (typeof body.is_completed !== "boolean") return Response.json({ error: "is_completed must be a boolean." }, { status: 400, headers }); patch.is_completed = body.is_completed; }
       if (!Object.keys(patch).length) return Response.json({ error: "At least one milestone field must be provided." }, { status: 400, headers });
       patch.updated_at = new Date().toISOString();
-      const updated = await updateOwnedRecord(env, "task_milestones", "milestone_id", milestoneId, patch);
-      return updated ? Response.json(updated, { headers }) : Response.json({ error: "Milestone not found" }, { status: 404, headers });
+      milestones[index] = { ...milestones[index], ...patch };
+      await updateOwnedRecord(env, "tasks", "task_id", taskId, { milestones, updated_at: patch.updated_at });
+      return Response.json(milestones[index], { headers });
     }
-    if (request.method === "DELETE") return await deleteOwnedRecord(env, "task_milestones", "milestone_id", milestoneId)
-      ? Response.json({ deleted: true, id: milestoneId }, { headers })
-      : Response.json({ error: "Milestone not found" }, { status: 404, headers });
+    if (request.method === "DELETE") {
+      milestones.splice(index, 1);
+      await updateOwnedRecord(env, "tasks", "task_id", taskId, { milestones, updated_at: new Date().toISOString() });
+      return Response.json({ deleted: true, id: milestoneId }, { headers });
+    }
   }
 
   const taskMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)$/);
@@ -497,7 +464,7 @@ export async function handleDashboardApi(request, env, url) {
     if (request.method === "GET") {
       const row = await getOwnedRecord(env, "tasks", "task_id", id);
       return row
-        ? Response.json({ ...row, milestones: await listTaskMilestones(env, id) }, { headers })
+        ? Response.json({ ...row, milestones: normalizeStoredMilestones(row.milestones) }, { headers })
         : Response.json({ error: "Task not found" }, { status: 404, headers });
     }
     if (request.method === "PUT") {
@@ -530,7 +497,7 @@ export async function handleDashboardApi(request, env, url) {
       patch.updated_at = new Date().toISOString();
       const updated = await updateOwnedRecord(env, "tasks", "task_id", id, patch);
       return updated
-        ? Response.json(updated, { headers })
+        ? Response.json({ ...updated, milestones: normalizeStoredMilestones(updated.milestones) }, { headers })
         : Response.json({ error: "Task not found" }, { status: 404, headers });
     }
     if (request.method === "DELETE") {
@@ -812,3 +779,28 @@ function dashboardDate(value) {
     : false;
 }
 
+
+
+function normalizeStoredMilestones(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+  }
+  return [];
+}
+
+function normalizeDashboardMilestones(value) {
+  if (!Array.isArray(value) || value.length > 100) throw new Error("milestones must be a list of up to 100 steps.");
+  const now = new Date().toISOString();
+  return value.map((item, index) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Each milestone must be an object.");
+    const title = cleanString(item.title, 200);
+    const description = item.description == null ? null : cleanString(item.description, 10000, false);
+    const dueDate = dashboardDate(item.due_date);
+    if (!title || description === "" || dueDate === false) throw new Error("Each milestone needs a title, a valid optional due date, and a non-empty optional description.");
+    return {
+      milestone_id: crypto.randomUUID(), title, description, due_date: dueDate,
+      is_completed: Boolean(item.is_completed), created_at: now, updated_at: now
+    };
+  });
+}
