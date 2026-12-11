@@ -317,8 +317,23 @@ test("dashboard exposes memory and task management with user-scoped API access",
     });
     assert.equal(updatedTaskResponse.status, 200);
     assert.equal((await updatedTaskResponse.json()).is_completed, true);
+    const createdMilestoneResponse = await call(`/api/tasks/${task.task_id}/milestones`, "POST", {
+      title: "Prepare first draft",
+      due_date: "2026-11-15"
+    });
+    assert.equal(createdMilestoneResponse.status, 201);
+    const milestone = await createdMilestoneResponse.json();
+    assert.equal(milestone.user_id, "dashboard-user");
+    assert.equal(milestone.task_id, task.task_id);
     const listedTasks = await (await call("/api/tasks?completed=true")).json();
     assert.equal(listedTasks[0].task_id, task.task_id);
+    assert.equal(listedTasks[0].milestones[0].milestone_id, milestone.milestone_id);
+    const milestoneUpdate = await call(`/api/tasks/${task.task_id}/milestones/${milestone.milestone_id}`, "PUT", {
+      is_completed: true
+    });
+    assert.equal(milestoneUpdate.status, 200);
+    const milestoneDelete = await call(`/api/tasks/${task.task_id}/milestones/${milestone.milestone_id}`, "DELETE");
+    assert.equal(milestoneDelete.status, 200);
     assert.ok(calls.some(url =>
       url.pathname.endsWith("/tasks") &&
       url.searchParams.get("user_id") === "eq.dashboard-user" &&
