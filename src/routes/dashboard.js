@@ -79,6 +79,7 @@ export async function handleDashboardRequest(request, env, url) {
 
   const denied = await dashboardAuth(request, env);
   if (denied) {
+    if (denied.status === 503) return denied;
     if (isApi) return Response.json({ error: "Authentication required" }, {
       status: 401, headers: { "Cache-Control": "no-store" }
     });
