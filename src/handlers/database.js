@@ -12,27 +12,40 @@ async function request(env, table, query = "", init = {}) {
   const endpoint =
     String(env.SUPABASE_URL).replace(/\/+$/, "") + "/rest/v1/" + table;
   const key = env.SUPABASE_SERVICE_ROLE_KEY;
-  const response = await fetch(endpoint + query, {
-    ...init,
-    headers: {
-      apikey: key,
-      Authorization: "Bearer " + key,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      ...(init.headers || {})
-    }
-  });
+  const method = String(init.method || "GET").toUpperCase();
+  let response;
+  try {
+    response = await fetch(endpoint + query, {
+      ...init,
+      headers: {
+        apikey: key,
+        Authorization: "Bearer " + key,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...(init.headers || {})
+      }
+    });
+  } catch (cause) {
+    const error = new Error("Could not reach the database service: " + (cause?.message || "Network or DNS failure"));
+    error.diagnostics = { table, method, stage: "network", message: cause?.message || String(cause) };
+    throw error;
+  }
 
   const text = await response.text();
   let data = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {}
+  try { data = text ? JSON.parse(text) : null; } catch {}
 
   if (!response.ok) {
-    throw new Error(
-      (data && data.message) || "Database request failed (" + response.status + ")"
-    );
+    const error = new Error((data && data.message) || (data && data.error) || "Database request failed.");
+    error.diagnostics = {
+      table, method, stage: "database",
+      status: response.status,
+      code: data?.code || null,
+      message: data?.message || data?.error || text.slice(0, 1200) || "No error message returned.",
+      details: data?.details || null,
+      hint: data?.hint || null
+    };
+    throw error;
   }
   return data;
 }
