@@ -102,7 +102,7 @@ export async function handleDashboardRequest(request, env, url) {
     return Response.json({
       error: error instanceof Error ? error.message : "Request failed",
       diagnostics: diagnostics || { stage: "application", message: error?.message || String(error) }
-    }, { status: 500, headers: { ...headers, "Cache-Control": "no-store" } });
+    }, { status: 500, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
   }
 }
 
