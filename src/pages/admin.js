@@ -1,4 +1,6 @@
-export function dashboardHtml() {
+function escapeHtml(value) { return String(value ?? "").replace(/[&<>"]/g, ch => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", "\"":"&quot;" }[ch])); }
+
+export function dashboardHtml(username = "") {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -345,7 +347,8 @@ dialog .panel {
   box-shadow: 0 32px 90px rgba(15, 23, 42, .3);
 }
 @media (max-width: 900px) {
-  main > .panel:nth-of-type(n) { grid-column: 1 / -1; }
+  .dashboardColumns { flex-direction:column; }
+  .dashboardColumn { width:100%; flex:1 1 auto; }
 }
 @media (max-width: 800px) {
   main { margin-top: 18px; }
@@ -359,15 +362,10 @@ header { min-height:50px; padding-top:6px; padding-bottom:6px; }
 .brand img { width:34px; height:34px; border-radius:10px; }
 header h1 { font-size:18px; }
 
-main { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:20px; margin-top:22px; }
-main > .panel { width:100%; margin:0 !important; }
-#notesPanel,#pagesPanel { grid-column:2; }
-#skillsPanel,#memoriesPanel,#tasksPanel { grid-column:1; }
-#notesPanel { grid-row:1; }
-#pagesPanel { grid-row:2; }
-#skillsPanel { grid-row:1; }
-#memoriesPanel { grid-row:2; }
-#tasksPanel { grid-row:3; }
+main { display:block; margin-top:22px; }
+.dashboardColumns { display:flex; align-items:flex-start; gap:20px; }
+.dashboardColumn { display:flex; flex:1 1 0; min-width:0; flex-direction:column; gap:20px; }
+.dashboardColumn > .panel { width:100%; margin:0 !important; }
 .taskChecklist { margin:8px 0 0; }
 .milestoneRow { display:flex; align-items:center; gap:9px; padding:7px 0; border-bottom:1px solid #edf0f6; font-size:13px; }
 .milestoneRow:last-child { border-bottom:0; }
@@ -378,7 +376,7 @@ main > .panel { width:100%; margin:0 !important; }
 .booklet { border:1px solid #e8edf5; border-radius:12px; margin:9px 0; overflow:hidden; background:#fff; }
 .booklet summary { cursor:pointer; padding:12px 14px; font-weight:700; color:#263653; }
 .bookletPages { padding:0 12px 10px; }
-@media (max-width:900px) { main { grid-template-columns:minmax(0,1fr); } #notesPanel,#pagesPanel,#skillsPanel,#memoriesPanel,#tasksPanel { grid-column:1; grid-row:auto; } }
+@media (max-width:900px) { .dashboardColumns { flex-direction:column; } .dashboardColumn { width:100%; } }
 .panelHeading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
 .panelHeading h2 { display:flex; align-items:center; gap:10px; margin:0 !important; color:#1c2a43; font-size:17px; font-weight:740; letter-spacing:-.02em; }
 .panelHeading h2::before { width:8px; height:8px; flex:0 0 8px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 4px rgba(67,94,232,.1); content:""; }
@@ -403,13 +401,13 @@ main > .panel { width:100%; margin:0 !important; }
   <div class="brand">
     <img src="/logo.svg" alt="IrshadMCP logo">
     <div>
-      <h1>IrshadMCP</h1>
+      <h1>IrshadMCP</h1><div class="meta">Signed in as <strong>${escapeHtml(username)}</strong></div>
     </div>
   </div>
   <div style="display:flex;gap:14px;align-items:center"><a class="meta" href="/" style="text-decoration:none">← Home</a><a class="meta" href="/logout" style="text-decoration:none">Sign out ↗</a></div>
 </header>
 
-<main><section id="notesPanel" class="panel"><div class="panelHeading"><h2>All notes</h2><button id="newBtn">+ New note</button></div><div class="toolbar"><input id="search" placeholder="Search title, content, or tags…" aria-label="Search notes"></div><div id="notes"><p class="empty">Loading notes…</p></div></section><section id="pagesPanel" class="panel"><h2>Published pages</h2><p class="meta">HTML pages published by your AI assistant through the MCP <code>publish_page</code> tool, arranged in booklets on the <code>/pages</code> shelf.</p><div id="pages"><p class="empty">Loading pages…</p></div></section><section id="skillsPanel" class="panel"><div class="panelHeading"><h2>Skills</h2><button id="newSkillBtn" class="secondary">+ New skill</button></div><p class="meta">Reusable how-to guides saved through the MCP <code>create_skill</code> tool — kept separate from notes.</p><div id="skills"><p class="empty">Loading skills…</p></div></section><section id="memoriesPanel" class="panel"><div class="panelHeading"><h2>Memories</h2><button id="newMemoryBtn" type="button">+ New memory</button></div><p class="meta">Private context records associated with the configured user.</p><form id="memoryCreate" class="recordForm" hidden><input name="title" maxlength="200" required placeholder="Memory title"><input name="tags" placeholder="Tags (comma-separated)"><textarea name="content" maxlength="500000" required placeholder="Memory content"></textarea><div class="toolbar"><button type="submit">Save memory</button><button type="button" class="secondary" data-cancel-create>Cancel</button></div></form><div id="memories"><p class="empty">Loading memories…</p></div><div id="memoryDebug" class="recordDiagnostics" aria-live="polite" hidden></div></section><section id="tasksPanel" class="panel"><div class="panelHeading"><h2>Tasks</h2><button id="newTaskBtn" type="button">+ New task</button></div><p class="meta">Each task can contain multiple milestones, keeping related steps together.</p><form id="taskCreate" class="recordForm" hidden><input name="title" maxlength="200" required placeholder="Task title"><input name="due_date" type="date" aria-label="Due date"><input name="description" maxlength="50000" placeholder="Description"><textarea name="milestones" maxlength="20000" placeholder="Milestones — one step per line&#10;Purchase domain&#10;Purchase hosting&#10;Configure DNS&#10;Deploy website"></textarea><div class="meta">Add the steps that belong to this task, one milestone per line.</div><div class="toolbar"><button type="submit">Save task</button><button type="button" class="secondary" data-cancel-create>Cancel</button></div></form><div id="tasks"><p class="empty">Loading tasks…</p></div><div id="taskDebug" class="recordDiagnostics" aria-live="polite" hidden></div></section></main><div id="status" role="status" aria-live="polite"></div><dialog id="editorDialog" aria-labelledby="formTitle"><section class="panel"><div class="dialogHeader"><h2 id="formTitle">Create a note</h2><button type="button" class="secondary" id="closeEditor">Close</button></div><form id="editor"><input type="hidden" id="id"><label for="title">Title</label><input id="title" maxlength="200" required placeholder="Note title"><label for="content">Content</label><textarea id="content" maxlength="50000" required placeholder="Write your note… Markdown headings, lists and links will be formatted."></textarea><label for="tags">Tags (comma-separated)</label><input id="tags" placeholder="work, study, ideas"><div class="toolbar"><button type="submit">Save note</button><button type="button" class="secondary" id="clearBtn">Clear fields</button><button type="button" class="danger" id="deleteBtn" hidden>Delete</button></div></form></section></dialog>
+<main><div class="dashboardColumns"><div class="dashboardColumn leftColumn"><section id="skillsPanel" class="panel"><div class="panelHeading"><h2>Skills</h2><button id="newSkillBtn" class="secondary">+ New skill</button></div><p class="meta">Reusable how-to guides saved through the MCP <code>create_skill</code> tool — kept separate from notes.</p><div id="skills"><p class="empty">Loading skills…</p></div></section><section id="memoriesPanel" class="panel"><div class="panelHeading"><h2>Memories</h2><button id="newMemoryBtn" type="button">+ New memory</button></div><p class="meta">Private context records associated with the configured user.</p><form id="memoryCreate" class="recordForm" hidden><input name="title" maxlength="200" required placeholder="Memory title"><input name="tags" placeholder="Tags (comma-separated)"><textarea name="content" maxlength="500000" required placeholder="Memory content"></textarea><div class="toolbar"><button type="submit">Save memory</button><button type="button" class="secondary" data-cancel-create>Cancel</button></div></form><div id="memories"><p class="empty">Loading memories…</p></div><div id="memoryDebug" class="recordDiagnostics" aria-live="polite" hidden></div></section><section id="tasksPanel" class="panel"><div class="panelHeading"><h2>Tasks</h2><button id="newTaskBtn" type="button">+ New task</button></div><p class="meta">Each task can contain multiple milestones, keeping related steps together.</p><form id="taskCreate" class="recordForm" hidden><input name="title" maxlength="200" required placeholder="Task title"><input name="due_date" type="date" aria-label="Due date"><input name="description" maxlength="50000" placeholder="Description"><textarea name="milestones" maxlength="20000" placeholder="Milestones — one step per line&#10;Purchase domain&#10;Purchase hosting&#10;Configure DNS&#10;Deploy website"></textarea><div class="meta">Add the steps that belong to this task, one milestone per line.</div><div class="toolbar"><button type="submit">Save task</button><button type="button" class="secondary" data-cancel-create>Cancel</button></div></form><div id="tasks"><p class="empty">Loading tasks…</p></div><div id="taskDebug" class="recordDiagnostics" aria-live="polite" hidden></div></section></div><div class="dashboardColumn rightColumn"><section id="notesPanel" class="panel"><div class="panelHeading"><h2>All notes</h2><button id="newBtn">+ New note</button></div><div class="toolbar"><input id="search" placeholder="Search title, content, or tags…" aria-label="Search notes"></div><div id="notes"><p class="empty">Loading notes…</p></div></section><section id="pagesPanel" class="panel"><h2>Published pages</h2><p class="meta">HTML pages published by your AI assistant through the MCP <code>publish_page</code> tool, arranged in booklets on the <code>/pages</code> shelf.</p><div id="pages"><p class="empty">Loading pages…</p></div></section></div></div></main><div id="status" role="status" aria-live="polite"></div><dialog id="editorDialog" aria-labelledby="formTitle"><section class="panel"><div class="dialogHeader"><h2 id="formTitle">Create a note</h2><button type="button" class="secondary" id="closeEditor">Close</button></div><form id="editor"><input type="hidden" id="id"><label for="title">Title</label><input id="title" maxlength="200" required placeholder="Note title"><label for="content">Content</label><textarea id="content" maxlength="50000" required placeholder="Write your note… Markdown headings, lists and links will be formatted."></textarea><label for="tags">Tags (comma-separated)</label><input id="tags" placeholder="work, study, ideas"><div class="toolbar"><button type="submit">Save note</button><button type="button" class="secondary" id="clearBtn">Clear fields</button><button type="button" class="danger" id="deleteBtn" hidden>Delete</button></div></form></section></dialog>
 
 <dialog id="readerDialog" aria-labelledby="readerTitle"><section class="panel"><div class="dialogHeader"><h2 id="readerTitle">Note</h2><button type="button" class="secondary" id="closeReader">Close</button></div><div class="meta" id="readerMeta"></div><div class="tags" id="readerTags"></div><article class="noteBody" id="readerBody" style="margin-top:16px"></article><div class="toolbar"><button type="button" id="readerEdit">Edit note</button></div></section></dialog>
 
