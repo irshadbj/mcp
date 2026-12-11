@@ -185,7 +185,8 @@ test("public and dashboard routes remain separately wired", async () => {
   process.env.DASHBOARD_PASSWORD = "test-password";
   try {
     const dashboard = await app.request("/admin");
-    assert.equal(dashboard.status, 401);
+    assert.equal(dashboard.status, 200);
+    assert.match(await dashboard.text(), /Sign in/);
   } finally {
     if (previous === undefined) delete process.env.DASHBOARD_PASSWORD;
     else process.env.DASHBOARD_PASSWORD = previous;
@@ -389,5 +390,42 @@ test("page shelf lists booklets and nested routes list and serve their pages", a
     if (previous.key === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     else process.env.SUPABASE_SERVICE_ROLE_KEY = previous.key;
     globalThis.fetch = previous.fetch;
+  }
+});
+
+test("dashboard login issues a signed session cookie", async () => {
+  const previous = {
+    password: process.env.DASHBOARD_PASSWORD,
+    user: process.env.DASHBOARD_USER,
+    secret: process.env.DASHBOARD_SESSION_SECRET
+  };
+  process.env.DASHBOARD_PASSWORD = "login-test-password";
+  process.env.DASHBOARD_USER = "workspace-admin";
+  process.env.DASHBOARD_SESSION_SECRET = "a-long-test-only-session-signing-secret";
+  try {
+    const form = new URLSearchParams({ username: "workspace-admin", password: "login-test-password" });
+    const login = await app.request("/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString()
+    });
+    assert.equal(login.status, 303);
+    assert.equal(login.headers.get("location"), "/admin");
+    const cookie = login.headers.get("set-cookie");
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /SameSite=Strict/);
+    const dashboard = await app.request("/admin", { headers: { Cookie: cookie.split(";")[0] } });
+    assert.equal(dashboard.status, 200);
+    assert.match(await dashboard.text(), /IrshadMCP/);
+    const rejected = await app.request("/admin", { headers: { Cookie: "irshadmcp_session=invalid" } });
+    assert.equal(rejected.status, 200);
+    assert.match(await rejected.text(), /Sign in/);
+  } finally {
+    if (previous.password === undefined) delete process.env.DASHBOARD_PASSWORD;
+    else process.env.DASHBOARD_PASSWORD = previous.password;
+    if (previous.user === undefined) delete process.env.DASHBOARD_USER;
+    else process.env.DASHBOARD_USER = previous.user;
+    if (previous.secret === undefined) delete process.env.DASHBOARD_SESSION_SECRET;
+    else process.env.DASHBOARD_SESSION_SECRET = previous.secret;
   }
 });
