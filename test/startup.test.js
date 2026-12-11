@@ -29,7 +29,7 @@ test("MCP advertises and persists memories and tasks", async () => {
     calls.push({ url: String(input), init });
     const url = new URL(String(input));
     const table = url.pathname.split("/").pop();
-    const primaryKey = table === "tasks" ? "task_id" : table === "task_milestones" ? "milestone_id" : "id";
+    const primaryKey = table === "tasks" ? "task_id" : "id";
     const recordKey = `${table}:${url.searchParams.get(primaryKey)?.slice(3) || ""}`;
     if (init.method === "POST") {
       const row = JSON.parse(init.body);
