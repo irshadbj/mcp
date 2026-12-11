@@ -130,10 +130,14 @@ export async function call(tool, args, env) {
       limit: safeLimit(args.limit),
       searchColumns: ["title", "description"]
     });
-    return Promise.all(tasks.map(async task => ({
-      ...task,
-      milestones: await listTaskMilestones(env, task.task_id)
-    })));
+    const allMilestones = await listTaskMilestones(env);
+    const grouped = new Map();
+    for (const milestone of allMilestones) {
+      const list = grouped.get(milestone.task_id) || [];
+      list.push(milestone);
+      grouped.set(milestone.task_id, list);
+    }
+    return tasks.map(task => ({ ...task, milestones: grouped.get(task.task_id) || [] }));
   }
   if (tool === "get_task") {
     const id = cleanString(args.id, 100);
