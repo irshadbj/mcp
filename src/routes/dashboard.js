@@ -98,7 +98,11 @@ export async function handleDashboardRequest(request, env, url) {
   try {
     return await handleDashboardApi(request, env, url);
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : "Request failed" }, { status: 500, headers: { "Cache-Control": "no-store" } });
+    const diagnostics = error?.diagnostics || null;
+    return Response.json({
+      error: error instanceof Error ? error.message : "Request failed",
+      diagnostics: diagnostics || { stage: "application", message: error?.message || String(error) }
+    }, { status: 500, headers: { ...headers, "Cache-Control": "no-store" } });
   }
 }
 
@@ -259,6 +263,32 @@ export async function handleDashboardApi(request, env, url) {
       { id, title, content, tags, html: renderNoteHtml(content), created_at: now, updated_at: now },
       { status: 201, headers }
     );
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/records/diagnostics") {
+    const owner = env.USER_ID || "system_default";
+    const tables = {};
+    for (const table of ["memories", "tasks", "task_milestones"]) {
+      try {
+        const rows = await listOwnedRecords(env, table, {
+          limit: 1000,
+          searchColumns: table === "tasks" ? ["title", "description"] : ["title", "content"]
+        });
+        tables[table] = { ok: true, count: rows.length, note: rows.length === 1000 ? "Count is capped at 1000." : null };
+      } catch (error) {
+        tables[table] = {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          ...(error?.diagnostics ? { details: error.diagnostics } : {})
+        };
+      }
+    }
+    return Response.json({
+      ok: Object.values(tables).every(item => item.ok),
+      owner: { user_id: owner, source: env.USER_ID ? "USER_ID environment variable" : "default fallback" },
+      tables,
+      checked_at: new Date().toISOString()
+    }, { headers });
   }
 
   if (url.pathname === "/api/memories") {
