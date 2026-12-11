@@ -43,17 +43,21 @@ export async function handleDashboardRequest(request, env, url) {
   }
 
   if (url.pathname === "/login" && request.method === "POST") {
-    if (!isSameOriginRequest(request, url)) {
-      return new Response(loginHtml("Sign-in request rejected."), { status: 403, headers: htmlHeaders() });
+    const missingConfig = missingDashboardConfig(env);
+    if (missingConfig.length) {
+      return new Response(loginHtml("Dashboard configuration error: missing " + missingConfig.join(" and ") + "."), { status: 503, headers: htmlHeaders() });
     }
-    if (!env.DASHBOARD_PASSWORD) {
-      return new Response("Dashboard is not configured. Set DASHBOARD_PASSWORD.", { status: 503 });
+    const originCheck = inspectSameOriginRequest(request, url);
+    if (!originCheck.ok) {
+      const diagnostic = formatOriginDiagnostics(originCheck);
+      console.warn("[IrshadMCP dashboard login] Origin validation failed", JSON.stringify(originCheck));
+      return new Response(loginHtml("Sign-in request rejected. The request origin did not match the application origin.", diagnostic), { status: 403, headers: htmlHeaders() });
     }
     let form;
     try { form = await request.formData(); } catch { form = new FormData(); }
     const user = String(form.get("username") || "");
     const pass = String(form.get("password") || "");
-    if (!constantTimeEqual(user, env.DASHBOARD_USER || "admin") ||
+    if (!constantTimeEqual(user, env.DASHBOARD_USER) ||
         !constantTimeEqual(pass, env.DASHBOARD_PASSWORD)) {
       return new Response(loginHtml("The username or password is incorrect."), {
         status: 401, headers: htmlHeaders()
@@ -106,27 +110,66 @@ export async function handleDashboardRequest(request, env, url) {
  * Vercel may terminate TLS and forward the request to the app over HTTP,
  * so the internal request URL alone is not always the browser-visible origin.
  */
-function isSameOriginRequest(request, url) {
+function inspectSameOriginRequest(request, url) {
   const originHeader = request.headers.get("Origin");
-  if (!originHeader) return true;
-
-  let submittedOrigin;
-  try {
-    submittedOrigin = new URL(originHeader).origin;
-  } catch {
-    return false;
-  }
-
-  const candidates = new Set([url.origin]);
-  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const host = forwardedHost || request.headers.get("host");
-  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || "";
+  const host = request.headers.get("host") || "";
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "";
   const proto = forwardedProto || url.protocol.replace(/:$/, "");
-
-  if (host && (proto === "http" || proto === "https")) {
-    try { candidates.add(new URL(proto + "://" + host).origin); } catch {}
+  const candidates = new Set([url.origin]);
+  if (host && (url.protocol === "http:" || url.protocol === "https:")) {
+    try { candidates.add(new URL(url.protocol + "//" + host).origin); } catch {}
   }
-  return candidates.has(submittedOrigin);
+  if (forwardedHost && (proto === "http" || proto === "https")) {
+    try { candidates.add(new URL(proto + "://" + forwardedHost).origin); } catch {}
+  }
+  let submittedOrigin = "";
+  let parseError = "";
+  if (originHeader) {
+    try {
+      const parsed = new URL(originHeader);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("Origin must use HTTP or HTTPS");
+      submittedOrigin = parsed.origin;
+    } catch (error) {
+      parseError = error instanceof Error ? error.message : "Invalid Origin header";
+    }
+  }
+  const ok = !originHeader || (!parseError && candidates.has(submittedOrigin));
+  return {
+    ok,
+    reason: !originHeader ? "Origin header absent; same-origin check skipped." :
+      parseError ? "Origin header could not be parsed." :
+      ok ? "Origin matched an accepted request origin." : "Origin did not match any accepted request origin.",
+    origin: originHeader || "(missing)",
+    parsedOrigin: submittedOrigin || "(unavailable)",
+    requestUrlOrigin: url.origin,
+    host: host || "(missing)",
+    forwardedHost: forwardedHost || "(missing)",
+    forwardedProto: forwardedProto || "(missing)",
+    effectiveProto: proto,
+    acceptedOrigins: [...candidates],
+    parseError: parseError || "(none)"
+  };
+}
+function formatOriginDiagnostics(details) {
+  return [
+    "Origin validation diagnostics",
+    "Reason: " + details.reason,
+    "Browser Origin: " + details.origin,
+    "Parsed Origin: " + details.parsedOrigin,
+    "Application URL origin: " + details.requestUrlOrigin,
+    "Host: " + details.host,
+    "X-Forwarded-Host: " + details.forwardedHost,
+    "X-Forwarded-Proto: " + details.forwardedProto,
+    "Effective protocol: " + details.effectiveProto,
+    "Accepted origins: " + details.acceptedOrigins.join(", "),
+    "Parse error: " + details.parseError
+  ].join("\n");
+}
+function missingDashboardConfig(env) {
+  return ["DASHBOARD_USER", "DASHBOARD_PASSWORD"].filter(name =>
+    typeof env[name] !== "string" || env[name].trim() === ""
+  );
 }
 
 function htmlHeaders() {
@@ -164,7 +207,7 @@ function sessionCookie(token, maxAge) {
   return SESSION_COOKIE + "=" + token + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=" + maxAge;
 }
 async function hasDashboardSession(request, env) {
-  if (!env.DASHBOARD_PASSWORD) return false;
+  if (missingDashboardConfig(env).length) return false;
   const cookieHeader = request.headers.get("Cookie") || "";
   const cookie = cookieHeader.split(";").map(v => v.trim()).find(v => v.startsWith(SESSION_COOKIE + "="));
   if (!cookie) return false;
@@ -173,7 +216,7 @@ async function hasDashboardSession(request, env) {
   if (parts.length !== 2) return false;
   let payload;
   try { payload = JSON.parse(fromBase64url(parts[0])); } catch { return false; }
-  if (!payload || payload.user !== (env.DASHBOARD_USER || "admin") ||
+  if (!payload || payload.user !== (env.DASHBOARD_USER) ||
       !Number.isInteger(payload.expires) || payload.expires <= Math.floor(Date.now() / 1000)) return false;
   try {
     const expected = await sessionSignature(env, parts[0]);
@@ -181,8 +224,8 @@ async function hasDashboardSession(request, env) {
   } catch { return false; }
 }
 export async function dashboardAuth(request, env) {
-  if (!env.DASHBOARD_PASSWORD) {
-    return new Response("Dashboard is not configured. Set DASHBOARD_PASSWORD.", {
+  if (missingDashboardConfig(env).length) {
+    return new Response("Dashboard is not configured. Set both DASHBOARD_USER and DASHBOARD_PASSWORD.", {
       status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }
     });
   }
@@ -196,7 +239,7 @@ export async function dashboardAuth(request, env) {
     const colon = decoded.indexOf(":");
     const user = colon >= 0 ? decoded.slice(0, colon) : "";
     const pass = colon >= 0 ? decoded.slice(colon + 1) : "";
-    if (constantTimeEqual(user, env.DASHBOARD_USER || "admin") &&
+    if (constantTimeEqual(user, env.DASHBOARD_USER) &&
         constantTimeEqual(pass, env.DASHBOARD_PASSWORD)) return null;
   }
   return new Response("Authentication required", { status: 401, headers: { "Cache-Control": "no-store" } });
