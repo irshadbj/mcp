@@ -357,7 +357,8 @@ main { display:block; column-count:2; column-gap:20px; column-fill:balance; marg
 main > .panel { display:inline-block; width:100%; margin:0 0 20px !important; break-inside:avoid; vertical-align:top; }
 main > .panel:first-child { column-span:all; }
 .panelHeading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
-.panelHeading h2 { margin:0 !important; }
+.panelHeading h2 { display:flex; align-items:center; gap:10px; margin:0 !important; color:#1c2a43; font-size:17px; font-weight:740; letter-spacing:-.02em; }
+.panelHeading h2::before { width:8px; height:8px; flex:0 0 8px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 4px rgba(67,94,232,.1); content:""; }
 .panelHeading button { flex:0 0 auto; padding:8px 12px; font-size:13px; }
 .taskMilestones { margin:12px 0 2px; padding:10px 12px; border:1px solid #e8edf5; border-radius:11px; background:#fafbff; }
 .milestoneRow { display:flex; align-items:center; gap:9px; padding:6px 0; border-bottom:1px solid #edf0f6; font-size:13px; }
