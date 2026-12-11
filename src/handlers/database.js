@@ -262,7 +262,7 @@ export async function deleteOwnedRecord(env, table, idColumn, id) {
 export async function listTaskMilestones(env, taskId) {
   return listOwnedRecords(env, "task_milestones", {
     taskId,
-    limit: 100,
+    limit: 1000,
     searchColumns: ["title", "description"]
   });
 }
