@@ -507,3 +507,58 @@ test("Cloudflare Worker bindings reach the MCP database handlers", async () => {
     globalThis.fetch = previousFetch;
   }
 });
+
+
+test("dashboard login accepts the public Vercel origin behind an HTTPS proxy", async () => {
+  const previous = {
+    password: process.env.DASHBOARD_PASSWORD,
+    user: process.env.DASHBOARD_USER
+  };
+  process.env.DASHBOARD_PASSWORD = "proxy-login-password";
+  process.env.DASHBOARD_USER = "admin";
+  try {
+    const form = new URLSearchParams({ username: "admin", password: "proxy-login-password" });
+    const login = await app.request("/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": "https://irshadmcp.vercel.app",
+        "Host": "localhost:3000",
+        "X-Forwarded-Host": "irshadmcp.vercel.app",
+        "X-Forwarded-Proto": "https"
+      },
+      body: form.toString()
+    });
+    assert.equal(login.status, 303);
+    assert.equal(login.headers.get("location"), "/admin");
+  } finally {
+    if (previous.password === undefined) delete process.env.DASHBOARD_PASSWORD;
+    else process.env.DASHBOARD_PASSWORD = previous.password;
+    if (previous.user === undefined) delete process.env.DASHBOARD_USER;
+    else process.env.DASHBOARD_USER = previous.user;
+  }
+});
+
+test("dashboard login still rejects a genuinely cross-origin form submission", async () => {
+  const previous = process.env.DASHBOARD_PASSWORD;
+  process.env.DASHBOARD_PASSWORD = "proxy-login-password";
+  try {
+    const form = new URLSearchParams({ username: "admin", password: "proxy-login-password" });
+    const login = await app.request("/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": "https://attacker.example",
+        "Host": "localhost:3000",
+        "X-Forwarded-Host": "irshadmcp.vercel.app",
+        "X-Forwarded-Proto": "https"
+      },
+      body: form.toString()
+    });
+    assert.equal(login.status, 403);
+    assert.match(await login.text(), /Sign-in request rejected/);
+  } finally {
+    if (previous === undefined) delete process.env.DASHBOARD_PASSWORD;
+    else process.env.DASHBOARD_PASSWORD = previous;
+  }
+});
