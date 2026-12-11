@@ -62,7 +62,7 @@ export const tools = [
       properties: {
         task_id: { type: "string" },
         title: { type: "string", minLength: 1, maxLength: 200 },
-        description: { type: "string", maxLength: 10000 },
+        description: { type: ["string", "null"], maxLength: 10000 },
         due_date: { type: "string", format: "date" }
       },
       required: ["task_id", "title"]
@@ -124,18 +124,22 @@ export async function call(tool, args, env) {
   }
   if (tool === "list_tasks") {
     const query = typeof args.query === "string" ? args.query.trim().slice(0, 200) : "";
-    return listOwnedRecords(env, "tasks", {
+    const tasks = await listOwnedRecords(env, "tasks", {
       query,
       completed: typeof args.completed === "boolean" ? args.completed : undefined,
       limit: safeLimit(args.limit),
       searchColumns: ["title", "description"]
     });
+    return Promise.all(tasks.map(async task => ({
+      ...task,
+      milestones: await listTaskMilestones(env, task.task_id)
+    })));
   }
   if (tool === "get_task") {
     const id = cleanString(args.id, 100);
     const row = await getOwnedRecord(env, "tasks", "task_id", id);
     if (!row) throw new Error("Task not found.");
-    return row;
+    return { ...row, milestones: await listTaskMilestones(env, id) };
   }
   if (tool === "update_task") {
     const id = cleanString(args.id, 100);
