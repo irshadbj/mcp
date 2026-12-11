@@ -469,3 +469,41 @@ test("dashboard login issues a signed session cookie", async () => {
     else process.env.DASHBOARD_SESSION_SECRET = previous.secret;
   }
 });
+
+
+test("Cloudflare Worker bindings reach the MCP database handlers", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    calls.push({ url: String(input), init });
+    return Response.json([JSON.parse(init.body)]);
+  };
+
+  try {
+    const response = await app.request("/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 99,
+        method: "tools/call",
+        params: {
+          name: "create_memory",
+          arguments: { title: "Worker binding test", content: "Worker env is connected." }
+        }
+      })
+    }, {
+      SUPABASE_URL: "https://worker-env.supabase.example",
+      SUPABASE_SERVICE_ROLE_KEY: "worker-service-role-key",
+      USER_ID: "worker-env-user"
+    });
+
+    const payload = await response.json();
+    assert.equal(payload.result.isError, undefined);
+    assert.match(calls[0].url, /^https:\/\/worker-env\.supabase\.example\/rest\/v1\/memories$/);
+    assert.equal(calls[0].init.headers.apikey, "worker-service-role-key");
+    assert.equal(JSON.parse(calls[0].init.body).user_id, "worker-env-user");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
