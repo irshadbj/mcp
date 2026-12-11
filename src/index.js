@@ -5,7 +5,15 @@ import { handleDashboardRequest } from "./routes/dashboard.js";
 import { handlePublicRequest } from "./routes/public.js";
 
 const app = new Hono();
-app.all("*", (c) => handle(c.req.raw, process.env));
+// Cloudflare supplies runtime secrets and variables through c.env.
+// Keep process.env as a fallback for the Node-based test runner/local use.
+app.all("*", (c) => {
+  const env = {
+    ...(typeof process !== "undefined" ? process.env : {}),
+    ...(c.env || {})
+  };
+  return handle(c.req.raw, env);
+});
 export default app;
 
 async function handle(request, env) {
