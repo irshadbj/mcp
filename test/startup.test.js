@@ -154,20 +154,17 @@ test("MCP advertises and persists memories and tasks", async () => {
     assert.equal(taskRow.due_date, "2026-11-10");
     assert.equal(taskRow.is_completed, false);
     const taskId = taskRow.task_id;
-    const milestoneRows = [...records.entries()]
-      .filter(([key]) => key.startsWith("task_milestones:"))
-      .map(([, row]) => row);
-    assert.deepEqual(milestoneRows.map(row => row.title), ["Purchase domain", "Purchase hosting", "Deploy website"]);
-    assert.ok(milestoneRows.every(row => row.task_id === taskId && row.user_id === "test-user"));
-    const milestoneId = milestoneRows[0].milestone_id;
+    assert.deepEqual(taskRow.milestones.map(row => row.title), ["Purchase domain", "Purchase hosting", "Deploy website"]);
+    assert.ok(taskRow.milestones.every(row => row.milestone_id));
+    const milestoneId = taskRow.milestones[0].milestone_id;
     await rpc(7, "tools/call", {
       name: "update_task",
       arguments: { id: taskId, is_completed: true, milestones: [{ id: milestoneId, is_completed: true }] }
     });
     const taskPatchCall = calls.find(call => call.url.includes("/rest/v1/tasks?") && call.init.method === "PATCH");
-    const milestonePatchCall = calls.find(call => call.url.includes("/rest/v1/task_milestones?") && call.init.method === "PATCH");
     assert.equal(JSON.parse(taskPatchCall.init.body).is_completed, true);
-    assert.equal(JSON.parse(milestonePatchCall.init.body).is_completed, true);
+    assert.equal(JSON.parse(taskPatchCall.init.body).milestones[0].is_completed, true);
+    assert.ok(calls.every(call => !call.url.includes("/rest/v1/task_milestones")));
     const fetchedTask = await rpc(8, "tools/call", {
       name: "get_task",
       arguments: { id: taskId }
@@ -317,8 +314,7 @@ test("dashboard exposes memory and task management with user-scoped API access",
     assert.equal(updatedTaskResponse.status, 200);
     assert.equal((await updatedTaskResponse.json()).is_completed, true);
     const milestone = task.milestones[0];
-    assert.equal(milestone.user_id, "dashboard-user");
-    assert.equal(milestone.task_id, task.task_id);
+    assert.ok(milestone.milestone_id);
     const listedTasks = await (await call("/api/tasks?completed=true")).json();
     assert.equal(listedTasks[0].task_id, task.task_id);
     assert.equal(listedTasks[0].milestones[0].milestone_id, milestone.milestone_id);
