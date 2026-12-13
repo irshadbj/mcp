@@ -38,3 +38,8 @@ END
 $$;
 
 NOTIFY pgrst, 'reload schema';
+
+-- Stable page order within each booklet.
+ALTER TABLE public.pages ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_pages_booklet_order ON public.pages (booklet, sort_order, updated_at DESC);
+NOTIFY pgrst, 'reload schema';
