@@ -449,7 +449,7 @@ $("pages").addEventListener("click",async e=>{
  const del=e.target.closest("button[data-slug]"),up=e.target.closest("[data-page-up]"),down=e.target.closest("[data-page-down]"),move=e.target.closest("[data-page-move]");
  if(del){const slug=del.dataset.slug;if(!confirm("Permanently delete this page?"))return;try{await api("/api/pages/"+encodeURIComponent(slug),{method:"DELETE"});$("status").textContent="Page deleted.";await loadPages();}catch(err){$("status").textContent=err.message;}return;}
  if(up||down){const slug=(up||down).dataset[up?"pageUp":"pageDown"],page=pages.find(p=>p.slug===slug);if(!page)return;const group=pages.filter(p=>(p.booklet||"").trim()===(page.booklet||"").trim()).sort((a,b)=>(Number(a.sort_order)||0)-(Number(b.sort_order)||0)||String(a.title).localeCompare(String(b.title))),i=group.findIndex(p=>p.slug===slug),j=up?i-1:i+1;if(j<0||j>=group.length)return;[group[i],group[j]]=[group[j],group[i]];try{await savePageOrder(group);$("status").textContent="Page order saved.";}catch(err){$("status").textContent=err.message;}return;}
- if(move){const slug=move.dataset.pageMove,sel=$("pages").querySelector('[data-page-booklet="'+CSS.escape(slug)+'"]');try{await api("/api/pages/"+encodeURIComponent(slug),{method:"PUT",body:JSON.stringify({booklet:sel?.value||"",sort_order:0})});$("status").textContent="Page moved.";await loadPages();}catch(err){$("status").textContent=err.message;}}
+ if(move){const slug=move.dataset.pageMove,sel=$("pages").querySelector('[data-page-booklet="'+CSS.escape(slug)+'"]'),booklet=sel?.value||"",target=pages.filter(p=>(p.booklet||"").trim()===booklet),sort_order=target.reduce((max,p)=>Math.max(max,Number(p.sort_order)||0),-1)+1;try{await api("/api/pages/"+encodeURIComponent(slug),{method:"PUT",body:JSON.stringify({booklet,sort_order})});$("status").textContent="Page moved.";await loadPages();}catch(err){$("status").textContent=err.message;}}
 });
 $("search").addEventListener("input",render);$("newBtn").onclick=()=>{editingKind="note";clearForm();openEditor();};$("newSkillBtn").onclick=()=>{editingKind="skill";clearForm();openEditor();};$("clearBtn").onclick=clearForm;$("closeEditor").onclick=closeEditor;
 $("editorDialog").addEventListener("close",clearForm);
@@ -481,7 +481,7 @@ function openRecord(kind,id){
  const r=(kind==="memory"?memories:tasks).find(x=>(kind==="memory"?x.id:x.task_id)===id);if(!r)return;
  recordReading={kind,record:r};$("readerTitle").textContent=r.title;$("readerMeta").textContent=(kind==="memory"?"Memory":"Task")+" · Updated "+new Date(r.updated_at).toLocaleString();
  $("readerTags").innerHTML=kind==="memory"?(r.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join(""):"";
- if(kind==="memory")$("readerBody").innerHTML='<div class="noteBody">'+esc(r.content).replace(/\\n/g,"<br>")+'</div>';
+ if(kind==="memory")$("readerBody").innerHTML='<div class="noteBody">'+esc(r.content).replace(/\n/g,"<br>")+'</div>';
  else $("readerBody").innerHTML='<div class="noteBody">'+(r.description?'<p>'+esc(r.description)+'</p>':'<p class="meta">No description.</p>')+(r.due_date?'<p><strong>Due:</strong> '+esc(r.due_date)+'</p>':'')+'<h3>Milestones</h3>'+((r.milestones||[]).map(m=>'<p>'+(m.is_completed?'☑ ':'☐ ')+esc(m.title)+'</p>').join("")||'<p class="meta">No milestones.</p>')+'</div>';
  $("readerEdit").textContent=kind==="memory"?"Edit memory":"Edit task";$("readerEdit").hidden=false;$("readerDelete").hidden=false;if(!$("readerDialog").open)$("readerDialog").showModal();
 }
