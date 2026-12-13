@@ -46,6 +46,9 @@ ON public.pages (updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_pages_booklet
 ON public.pages (booklet);
 
+CREATE INDEX IF NOT EXISTS idx_pages_booklet_order
+ON public.pages (booklet, sort_order, updated_at DESC);
+
 -- Memory records used for user-specific context.
 CREATE TABLE IF NOT EXISTS public.memories (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
