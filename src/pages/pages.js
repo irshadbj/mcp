@@ -44,7 +44,7 @@ export function pagesIndexHtml(pages, {
     ? ordered.map(group => `<a class="unit booklet" href="/pages/${group.path}/">
       <span class="spine" aria-hidden="true"></span>
       <span class="bookletInfo"><span class="bname">${esc(group.label)}</span><span class="meta">Open this booklet</span></span>
-      <span class="bcount">${group.pages.length} ${group.pages.length === 1 ? "page" : "pages"}</span>
+      <span class="bcount">${group.pages.length} ${group.pages.length === 1 ? "page" : "pages"}</span><span class="miniVisit">Visit booklet ↗</span>
       <span class="bookletArrow" aria-hidden="true">→</span>
     </a>`).join("\n")
     : rows.map(page =>
@@ -99,7 +99,7 @@ h1{font-size:clamp(32px,5vw,50px);line-height:1.1;letter-spacing:-.045em;margin:
 .spine{width:10px;align-self:stretch;min-height:34px;border-radius:4px;background:linear-gradient(180deg,var(--accent),#7c3aed);flex-shrink:0}
 .bname{font-weight:800;font-size:18px;overflow-wrap:anywhere}
 .bcount{margin-left:auto;flex-shrink:0;color:var(--muted);font-size:13px;background:var(--soft);border-radius:999px;padding:3px 10px}
-.bookletArrow{font-size:22px;color:var(--accent);transition:transform .18s ease}
+.bookletArrow{font-size:22px;color:var(--accent);transition:transform .18s ease}.miniVisit{font-size:12px;font-weight:750;color:var(--accent);white-space:nowrap;border:1px solid #dbe3ff;border-radius:8px;padding:5px 9px}
 .booklet:hover .bookletArrow{transform:translateX(4px)}
 .pageRow{display:flex;align-items:center;gap:14px;margin:0 0 12px;padding:16px 18px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 7px 18px rgba(23,32,51,.06)}
 .pageIcon{display:grid;place-items:center;width:38px;height:38px;flex-shrink:0;border-radius:11px;background:var(--soft);color:var(--accent);font-weight:800}
