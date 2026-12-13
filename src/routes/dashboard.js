@@ -18,6 +18,7 @@ import {
   listPages,
   listSkills,
   updateOwnedRecord,
+  updatePage,
   updateNote,
   updateSkill
 } from "../handlers/database.js";
@@ -530,6 +531,21 @@ export async function handleDashboardApi(request, env, url) {
     );
   }
 
+  if (request.method === "POST" && url.pathname === "/api/pages/reorder") {
+    const body = await safeJson(request);
+    if (!body || !Array.isArray(body.pages) || body.pages.length > 500) return Response.json({ error: "pages must be an array of up to 500 page slugs." }, { status: 400, headers });
+    const seen = new Set();
+    for (let index = 0; index < body.pages.length; index++) {
+      const slug = String(body.pages[index] || "").trim().toLowerCase();
+      if (!isValidSlug(slug) || seen.has(slug)) return Response.json({ error: "Invalid or duplicate page slug in ordering." }, { status: 400, headers });
+      seen.add(slug);
+      if (!(await getPage(env, slug))) return Response.json({ error: "Page not found: " + slug }, { status: 404, headers });
+      const updated = await updatePage(env, slug, { sort_order: index, updated_at: new Date().toISOString() });
+      if (!updated) return Response.json({ error: "Could not save page order: " + slug }, { status: 500, headers });
+    }
+    return Response.json({ saved: true, count: body.pages.length }, { headers });
+  }
+
   const pageMatch = url.pathname.match(/^\/api\/pages\/([^/]+)$/);
 
   if (pageMatch) {
@@ -551,6 +567,23 @@ export async function handleDashboardApi(request, env, url) {
       return row
         ? Response.json(pageView(row, url.origin), { headers })
         : Response.json({ error: "Page not found" }, { status: 404, headers });
+    }
+
+    if (request.method === "PUT") {
+      const body = await safeJson(request);
+      if (!body) return Response.json({ error: "Invalid JSON body" }, { status: 400, headers });
+      if (!(await getPage(env, slug))) return Response.json({ error: "Page not found" }, { status: 404, headers });
+      const patch = {};
+      if (body.booklet !== undefined) patch.booklet = cleanString(body.booklet, 80);
+      if (body.sort_order !== undefined) {
+        const order = Number(body.sort_order);
+        if (!Number.isInteger(order) || order < 0 || order > 1000000) return Response.json({ error: "sort_order must be a non-negative integer." }, { status: 400, headers });
+        patch.sort_order = order;
+      }
+      if (!Object.keys(patch).length) return Response.json({ error: "Provide booklet or sort_order." }, { status: 400, headers });
+      patch.updated_at = new Date().toISOString();
+      const updated = await updatePage(env, slug, patch);
+      return updated ? Response.json(pageView(updated, url.origin), { headers }) : Response.json({ error: "Page not found" }, { status: 404, headers });
     }
 
     if (request.method === "DELETE") {
