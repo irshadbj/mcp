@@ -161,6 +161,7 @@ export function pageView(row, origin) {
     slug: row.slug,
     title: row.title,
     booklet: row.booklet || "",
+    sort_order: Number(row.sort_order) || 0,
     html: row.content ?? row.html ?? "",
     url: origin + "/pages/" + bookletPath + "/" + encodeURIComponent(row.slug),
     created_at: row.created_at,
