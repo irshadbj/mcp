@@ -392,7 +392,7 @@ main { display:block; margin-top:22px; }
 .booklet summary { cursor:pointer; padding:12px 14px; font-weight:700; color:#263653; }
 .bookletPages { padding:0 12px 10px; }
 .recordDiagnostics { display:none; }
-.recordDiagnostics.error { display:block; }
+.recordDiagnostics.error, .recordDiagnostics.ok { display:block; }
 @media (max-width:900px) { main { column-count:1; } main > .panel:first-child { column-span:none; } }
 @media (max-width:800px) { header { min-height:56px; padding:8px 16px; flex-wrap:nowrap; } .brand img { width:32px; height:32px; } header > div:last-child { flex-wrap:nowrap; } main { margin-top:16px; } }
 </style>
@@ -438,7 +438,7 @@ function renderPages(){
  if(!pages.length){$("pages").innerHTML='<p class="empty">No pages published yet. Ask your AI assistant to publish one.</p>';return;}
  const groups=new Map();for(const p of pages){const name=(p.booklet||"").trim(),key=name||"__unfiled";if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p);}
  const html=[],keys=[...groups.keys()].sort((a,b)=>a==="__unfiled"?-1:b==="__unfiled"?1:a.localeCompare(b));
- for(const key of keys){const items=groups.get(key).slice().sort((a,b)=>(Number(a.sort_order)||0)-(Number(b.sort_order)||0)||String(a.title).localeCompare(String(b.title))),label=key==="__unfiled"?"Unfiled":key,visit="/pages/"+(key==="__unfiled"?"_unfiled":encodeURIComponent(key))+"/";html.push('<details class="booklet"><summary>'+esc(label)+' <span class="meta">· '+items.length+' page(s)</span></summary><div class="bookletPages"><div class="pageActions" style="margin:0 0 8px"><a class="mini" href="'+visit+'" target="_blank" rel="noopener">Visit booklet ↗</a></div>'<p class="dragHint">Drag a page card up or down to rearrange it within this booklet.</p>'+items.map((p,i)=>pageCard(p,items,i)).join("")+'</div></details>');}
+ for(const key of keys){const items=groups.get(key).slice().sort((a,b)=>(Number(a.sort_order)||0)-(Number(b.sort_order)||0)||String(a.title).localeCompare(String(b.title))),label=key==="__unfiled"?"Unfiled":key,visit="/pages/"+(key==="__unfiled"?"_unfiled":encodeURIComponent(key))+"/";html.push('<details class="booklet"><summary>'+esc(label)+' <span class="meta">· '+items.length+' page(s)</span></summary><div class="bookletPages"><div class="pageActions" style="margin:0 0 8px"><a class="mini" href="'+visit+'" target="_blank" rel="noopener">Visit booklet ↗</a></div><p class="dragHint">Drag a page card up or down to rearrange it within this booklet.</p>'+items.map((p,i)=>pageCard(p,items,i)).join("")+'</div></details>');}
  $("pages").innerHTML=html.join("");
 }
 async function savePageOrder(items){await api("/api/pages/reorder",{method:"POST",body:JSON.stringify({pages:items.map(p=>p.slug)})});await loadPages();}
@@ -446,11 +446,15 @@ async function loadPages(){$("pages").innerHTML='<p class="empty">Loading publis
 function renderSkills(){$("skills").innerHTML=skills.length?skills.map(s=>'<article class="note" data-id="'+esc(s.id)+'" tabindex="0" role="button" aria-label="Read '+esc(s.title)+'"><h3>'+esc(s.title)+'</h3><div class="meta">Updated '+esc(new Date(s.updated_at).toLocaleString())+'</div><div class="notePreview">'+(s.html||"<p>"+esc(s.content)+"</p>")+'</div><div class="tags">'+(s.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join("")+'</div></article>').join(""):'<p class="empty">No skills yet. Ask your AI assistant to save one.</p>';}
 async function loadSkills(){$("skills").innerHTML='<p class="empty">Loading skills…</p>';try{skills=await api("/api/skills");if(!Array.isArray(skills))throw new Error("Expected a JSON array from /api/skills.");renderSkills();showSectionDebug("skillsDebug","GET /api/skills",skills.length+" skill(s) loaded.");}catch(e){$("skills").innerHTML='<p class="empty">ERROR: Skills could not be loaded. '+esc(e.message)+'</p>';showSectionDebug("skillsDebug","GET /api/skills",formatDebugError(e),true);}}
 $("pages").addEventListener("click",async e=>{
- const del=e.target.closest("button[data-slug]"),up=e.target.closest("[data-page-up]"),down=e.target.closest("[data-page-down]"),move=e.target.closest("[data-page-move]");
- if(del){const slug=del.dataset.slug;if(!confirm("Permanently delete this page?"))return;try{await api("/api/pages/"+encodeURIComponent(slug),{method:"DELETE"});$("status").textContent="Page deleted.";await loadPages();}catch(err){$("status").textContent=err.message;}return;}
- if(up||down){const slug=(up||down).dataset[up?"pageUp":"pageDown"],page=pages.find(p=>p.slug===slug);if(!page)return;const group=pages.filter(p=>(p.booklet||"").trim()===(page.booklet||"").trim()).sort((a,b)=>(Number(a.sort_order)||0)-(Number(b.sort_order)||0)||String(a.title).localeCompare(String(b.title))),i=group.findIndex(p=>p.slug===slug),j=up?i-1:i+1;if(j<0||j>=group.length)return;[group[i],group[j]]=[group[j],group[i]];try{await savePageOrder(group);$("status").textContent="Page order saved.";}catch(err){$("status").textContent=err.message;}return;}
- if(move){const slug=move.dataset.pageMove,sel=$("pages").querySelector('[data-page-booklet="'+CSS.escape(slug)+'"]'),booklet=sel?.value||"",target=pages.filter(p=>(p.booklet||"").trim()===booklet),sort_order=target.reduce((max,p)=>Math.max(max,Number(p.sort_order)||0),-1)+1;try{await api("/api/pages/"+encodeURIComponent(slug),{method:"PUT",body:JSON.stringify({booklet,sort_order})});$("status").textContent="Page moved.";await loadPages();}catch(err){$("status").textContent=err.message;}}
+ const del=e.target.closest("button[data-slug]"),move=e.target.closest("[data-page-move]");
+ if(del){const slug=del.dataset.slug;if(!confirm("Permanently delete this page?"))return;try{await api("/api/pages/"+encodeURIComponent(slug),{method:"DELETE"});$("status").textContent="Page deleted.";await loadPages();}catch(err){$("status").textContent=err.message;showSectionDebug("pagesDebug","DELETE /api/pages/"+slug,formatDebugError(err),true);}return;}
+ if(move){const slug=move.dataset.pageMove,sel=$("pages").querySelector('[data-page-booklet="'+CSS.escape(slug)+'"]'),booklet=sel?.value||"",target=pages.filter(p=>(p.booklet||"").trim()===booklet),sort_order=target.reduce((max,p)=>Math.max(max,Number(p.sort_order)||0),-1)+1;try{await api("/api/pages/"+encodeURIComponent(slug),{method:"PUT",body:JSON.stringify({booklet,sort_order})});$("status").textContent="Page moved.";await loadPages();}catch(err){$("status").textContent=err.message;showSectionDebug("pagesDebug","PUT /api/pages/"+slug,formatDebugError(err),true);}}
 });
+let draggedPageSlug=null;
+$("pages").addEventListener("dragstart",e=>{const card=e.target.closest("[data-page-drag]");if(!card)return;draggedPageSlug=card.dataset.pageDrag;card.classList.add("dragging");e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",draggedPageSlug);});
+$("pages").addEventListener("dragover",e=>{const target=e.target.closest("[data-page-drag]");if(!target||!draggedPageSlug||target.dataset.pageDrag===draggedPageSlug)return;e.preventDefault();$("pages").querySelectorAll(".pageCard.drag-over").forEach(x=>x.classList.remove("drag-over"));target.classList.add("drag-over");e.dataTransfer.dropEffect="move";});
+$("pages").addEventListener("drop",async e=>{const target=e.target.closest("[data-page-drag]");if(!target||!draggedPageSlug)return;e.preventDefault();const source=pages.find(p=>p.slug===draggedPageSlug),destination=pages.find(p=>p.slug===target.dataset.pageDrag);if(!source||!destination||(source.booklet||"").trim()!==(destination.booklet||"").trim())return;const group=pages.filter(p=>(p.booklet||"").trim()===(source.booklet||"").trim()).sort((a,b)=>(Number(a.sort_order)||0)-(Number(b.sort_order)||0)||String(a.title).localeCompare(String(b.title)));const from=group.findIndex(p=>p.slug===source.slug),to=group.findIndex(p=>p.slug===destination.slug);if(from<0||to<0)return;const [item]=group.splice(from,1);group.splice(to,0,item);try{await savePageOrder(group);$("status").textContent="Page order saved.";}catch(err){$("status").textContent="Page reorder failed: "+err.message;showSectionDebug("pagesDebug","POST /api/pages/reorder",formatDebugError(err),true);}finally{draggedPageSlug=null;}});
+$("pages").addEventListener("dragend",()=>{draggedPageSlug=null;$("pages").querySelectorAll(".pageCard").forEach(x=>x.classList.remove("dragging","drag-over"));});
 $("search").addEventListener("input",render);$("newBtn").onclick=()=>{editingKind="note";clearForm();openEditor();};$("newSkillBtn").onclick=()=>{editingKind="skill";clearForm();openEditor();};$("clearBtn").onclick=clearForm;$("closeEditor").onclick=closeEditor;
 $("editorDialog").addEventListener("close",clearForm);
 $("editor").addEventListener("submit",async e=>{e.preventDefault();const id=$("id").value,payload={title:$("title").value,content:$("content").value,tags:$("tags").value.split(",").map(t=>t.trim()).filter(Boolean)},base=editingKind==="skill"?"/api/skills":"/api/notes";try{await api(id?base+"/"+encodeURIComponent(id):base,{method:id?"PUT":"POST",body:JSON.stringify(payload)});closeEditor();$("status").textContent="Saved successfully.";if(editingKind==="skill")await loadSkills();else await load();}catch(err){$("status").textContent=err.message;}});
@@ -458,7 +462,7 @@ $("deleteBtn").onclick=async()=>{const id=$("id").value;if(!id||!confirm(editing
 window.addEventListener("error",event=>{
  const message=event.message||"A script failed to load or execute.";
  const detail="Dashboard JavaScript error: "+message+(event.filename?"\\nFile: "+event.filename:"")+(event.lineno?"\\nLine: "+event.lineno:"");
- for(const id of ["memoryDebug","taskDebug"]){const el=$(id);if(el){el.className="recordDiagnostics error";el.textContent=detail;}}
+ for(const id of ["memoryDebug","taskDebug","notesDebug","skillsDebug","pagesDebug"]){const el=$(id);if(el){el.className="recordDiagnostics error";el.hidden=false;el.textContent=detail;}}
 });
 window.addEventListener("unhandledrejection",event=>{
  const reason=event.reason;const detail="Unhandled async error: "+(reason?.message||String(reason));
@@ -517,7 +521,7 @@ $("tasks").addEventListener("change",async e=>{
 loadMemories();loadTasks();loadRecordDiagnostics();
 } catch (startupError) {
  const message="Memories/Tasks initialisation failed: "+(startupError?.message||String(startupError));
- for(const id of ["memoryDebug","taskDebug"]){const el=$(id);if(el){el.className="recordDiagnostics error";el.textContent=message;}}
+ for(const id of ["memoryDebug","taskDebug","notesDebug","skillsDebug","pagesDebug"]){const el=$(id);if(el){el.className="recordDiagnostics error";el.hidden=false;el.textContent=message;}}
  for(const id of ["memories","tasks"]){const el=$(id);if(el)el.innerHTML='<p class="empty">The section could not start. See the diagnostic details below.</p>';}
 }
 </script>
