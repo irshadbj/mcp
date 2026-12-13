@@ -118,7 +118,7 @@ export async function deleteNote(env, id, table = "notes") {
 export async function listPages(env, { query = "", limit = 25 }) {
   const pairs = [
     ["select", "*"],
-    ["order", "updated_at.desc"],
+    ["order", "sort_order.asc,updated_at.desc"],
     ["limit", String(limit)]
   ];
 
@@ -162,6 +162,15 @@ async function postPage(env, body) {
       body: JSON.stringify(body)
     }
   );
+  return rows && rows[0] ? rows[0] : null;
+}
+
+export async function updatePage(env, slug, patch) {
+  const rows = await request(env, "pages", qs([["slug", "eq." + slug]]), {
+    method: "PATCH",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify(patch)
+  });
   return rows && rows[0] ? rows[0] : null;
 }
 
