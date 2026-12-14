@@ -21,26 +21,26 @@ const LOGO_SVG =
 
 function ensureViewportMetadata(html) {
   const source = String(html ?? "");
-  const hasViewport = /<meta\\b(?=[^>]*\\bname\\s*=\\s*(?:"viewport"|'viewport'|viewport))[^>]*>/i.test(source);
+  const hasViewport = /<meta\b(?=[^>]*\bname\s*=\s*(?:"viewport"|'viewport'|viewport))[^>]*>/i.test(source);
   if (hasViewport) return source;
 
   const viewport = '<meta name="viewport" content="width=device-width, initial-scale=1">';
 
   // Prefer the existing head so metadata remains in the document's metadata section.
-  if (/<head\\b[^>]*>/i.test(source)) {
-    return source.replace(/<head\\b[^>]*>/i, match => match + "\\n  " + viewport);
+  if (/<head\b[^>]*>/i.test(source)) {
+    return source.replace(/<head\b[^>]*>/i, match => match + "\n  " + viewport);
   }
 
   // If there is no head, create one immediately inside the html element.
-  if (/<html\\b[^>]*>/i.test(source)) {
-    return source.replace(/<html\\b[^>]*>/i, match => match + "\\n<head>\\n  " + viewport + "\\n</head>");
+  if (/<html\b[^>]*>/i.test(source)) {
+    return source.replace(/<html\b[^>]*>/i, match => match + "\n<head>\n  " + viewport + "\n</head>");
   }
 
   // Keep a doctype at the beginning when present; otherwise prepend a head section.
-  if (/^\\s*<!doctype\\b[^>]*>/i.test(source)) {
-    return source.replace(/^(\\s*<!doctype\\b[^>]*>)/i, "$1\\n<head>\\n  " + viewport + "\\n</head>");
+  if (/^\s*<!doctype\b[^>]*>/i.test(source)) {
+    return source.replace(/^(\s*<!doctype\b[^>]*>)/i, "$1\n<head>\n  " + viewport + "\n</head>");
   }
-  return "<head>\\n  " + viewport + "\\n</head>\\n" + source;
+  return "<head>\n  " + viewport + "\n</head>\n" + source;
 }
 
 const PAGE_CSP =
